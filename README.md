@@ -1,54 +1,159 @@
 # Family Locator Relay Webapp
 
-Local-only prototype: Node.js / TypeScript relay, WebSocket transport (ws), Caddy, standalone Python Home Assistant agent and a read-only HTML administration dashboard. Original Family Locator repository is unchanged.
+**Version 0.3.0 · Native Linux deployment · Node.js / TypeScript**
 
-## Run locally on Windows
+A standalone reverse tunnel relay for Family Locator and Home Assistant. Caddy provides the planned public HTTPS/WSS entry point at `relay.trailvyu.com`. Home Assistant connects outbound, so no inbound ports are needed on the home router.
 
-Install Git, Docker Desktop (Linux containers) and Python 3. Clone the repository, then:
+> Development prototype. The public relay is not yet production-ready. Keep the dashboard and relay private until authentication, abuse protection and end-to-end security testing are complete.
 
-```powershell
-python setup.py
-notepad .env
-docker compose up -d --build
-docker compose logs client
-Invoke-RestMethod http://localhost:8080/health
-```
+## Quick start — VPS (no Docker)
 
-Set HA_URL in .env to your VM's actual LAN IP and port 8123 before starting. If upgrading an existing checkout, retain .env and run git pull then docker compose up -d --build --force-recreate.
+Requirements: Linux with systemd, Git, curl, system-wide Node.js 22 or newer, npm, and root or sudo. Existing Caddy is needed only for the future public endpoint. Python and Docker are not required on the VPS.
 
-Dashboard: http://localhost:8080/admin. Health: http://localhost:8080/health. Caddy binds to Windows loopback only. Dashboard has no authentication and MUST NOT be publicly exposed. It displays installation IDs, connectivity, pending requests and process counters, never GPS or webhook secrets.
-
-## Test with Home Assistant
-
-Create a webhook-triggered automation using the ALLOWED_HOOKS value from .env; allow POST, keep local-only enabled, add a persistent notification action and save. Then:
-
-```powershell
-$hook = ((Get-Content .env | Where-Object { $_ -like 'ALLOWED_HOOKS=*' }) -split '=',2)[1]
-Invoke-WebRequest -Method Post -Uri "http://localhost:8080/local-test/api/webhook/$hook" -ContentType 'application/json' -Body '{"test":true}'
-```
-
-Expected HTTP 200 and HA notification. The agent allowlist is mandatory; only explicitly configured webhooks can be forwarded. No public phone enrollment yet. Use synthetic data only.
-
-## Development tests
-
-With Node 22 installed, cd server, npm install, npm test. Tests use a simulated tunnel peer. Docker and real HA/OwnTracks are separate integration tests. No runtime validation claimed for this commit.
-
-## Limitations
-
-Static installation credentials in environment, in-memory status, no SQLite or registration UI yet. Dashboard uses native HTML/JS rather than React to minimize local dependencies. HTTP/WS only; no production deployment. Add TLS, authenticated administration, registration and rotation, abuse/rate limits, replay protection, dependency lockfile and security testing before exposing any route publicly. No location persistence or payload logging by design. Existing Python setup helper and agent remain. The original Python relay is available in Git history.
-
-## VPS install and updates (native Linux, no Docker)
-
-Requires systemd, Git, curl, system-wide Node.js 22+ and npm, and root or sudo. Authenticate Git if necessary.
+Check prerequisites:
 
 ```bash
+node -v
+npm -v
+git --version
+systemctl --version
+```
+
+Install:
+
+```bash
+cd ~
 git clone https://github.com/Tasumin/family-locator-relay-webapp.git
 cd family-locator-relay-webapp
 bash deploy.sh
 ```
 
-For an old checkout run git pull --ff-only before bash deploy.sh. Future updates: ~/.local/bin/frdeploy (or frdeploy on PATH). The script builds and runs tests, installs the runtime in /opt/family-relay, preserves .env and .env.vps, and enables family-relay.service with an unprivileged dynamic user. It binds only to 127.0.0.1:18080 by default. No Docker or Python required on the VPS. Docker files remain optional for Windows development. Existing Caddy is not changed. Use sudo systemctl status family-relay and sudo journalctl -u family-relay -f. SSH forward port 18080 for private dashboard access. No automatic rollback. If migrating from an already running Docker deployment, stop only the old family-relay-vps project first to release the port. Do not expose the public Caddy example until production security checks pass.
+If the repository is private, authenticate Git first. If you already cloned it:
 
-## Planned public endpoint
+```bash
+cd ~/family-locator-relay-webapp
+git pull --ff-only
+bash deploy.sh
+```
 
-Production hostname: `relay.trailvyu.com`. Create a DNS A record named `relay` in the trailvyu.com zone pointing to the VPS public IPv4 address. See `deploy/Caddyfile.public.example` for a host-based Caddy configuration example. For Docker-based edge Caddy use a shared private network and an appropriate service upstream instead of localhost. Keep the public site disabled until rate limiting, credential lifecycle, replay protection and end-to-end integration/security testing are complete. Admin and health remain private via SSH. No DNS or live Caddy changes are performed by frdeploy.
+The script generates credentials if absent, installs npm dependencies, compiles TypeScript, runs tests, installs the runtime, enables and restarts the systemd service, and checks health. It preserves existing configuration.
+
+## Updating
+
+After a successful deployment, run from any directory:
+
+```bash
+~/.local/bin/frdeploy
+```
+
+If ~/.local/bin is on your PATH, simply run:
+
+```bash
+frdeploy
+```
+
+To add it to Bash PATH permanently:
+
+```bash
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
+source ~/.bashrc
+```
+
+Updates pull main using fast-forward only, refuse tracked local changes, rebuild and test the application, restart the service and check health. Automatic rollback is not implemented. Active tunnels will reconnect after a restart.
+
+## Deployment configuration
+
+| Item | Value |
+|---|---|
+| Source | ~/family-locator-relay-webapp |
+| Installed runtime | /opt/family-relay |
+| Runtime environment | /etc/family-relay/runtime.env |
+| Service | family-relay.service |
+| Listen address | 127.0.0.1 |
+| Default port | 18080 |
+| Local configuration | .env and .env.vps |
+| Service identity | Unprivileged systemd dynamic user |
+| Public hostname (planned) | relay.trailvyu.com |
+
+Edit RELAY_PORT in .env.vps to change the port, then redeploy. Never commit .env, runtime.env or device webhook credentials.
+
+## Administration and diagnostics
+
+```bash
+sudo systemctl status family-relay
+sudo journalctl -u family-relay -f
+sudo systemctl restart family-relay
+curl http://127.0.0.1:18080/health
+```
+
+The health endpoint should return JSON with status ok and the number of connected tunnels. Zero connected tunnels is normal before starting a home-side agent.
+
+Access the private dashboard from your workstation:
+
+```bash
+ssh -N -L 18080:127.0.0.1:18080 USER@VPS_IP
+```
+
+Open http://localhost:18080/admin. The read-only dashboard shows connection state, request counters and uptime. It has no login yet; do not expose it publicly.
+
+## Caddy and public connectivity (planned)
+
+Architecture:
+
+```text
+OwnTracks -> HTTPS -> Caddy -> Node.js relay
+                                 ^
+                                 | outbound WSS from home
+                            Home-side agent -> Home Assistant
+```
+
+Create a DNS A record named relay in the trailvyu.com zone pointing to the VPS public IPv4 address. The existing host-based Caddy instance can use deploy/Caddyfile.public.example after the public security prerequisites have been met. It forwards only relay routes to 127.0.0.1:18080 and blocks admin and health routes.
+
+Do not enable this example yet for production traffic. The deployment script intentionally does not modify DNS, Caddy or firewall settings. No separate Caddy container is needed for native VPS deployment.
+
+## Home-side tunnel agent
+
+The standalone Python client belongs on the home network, not the VPS. It is not yet integrated into the Family Locator custom component.
+
+The client uses TUNNEL_URL, TUNNEL_TOKEN, HA_URL and ALLOWED_HOOKS environment variables. ALLOWED_HOOKS is a comma-separated exact allowlist of authorized Home Assistant webhook IDs. The existing local-test installation credential is generated during setup. Do not share it publicly.
+
+For local testing with synthetic data, create a webhook-triggered automation in Home Assistant, enable POST, keep local-only enabled and add a persistent notification action. Use its webhook ID in the client allowlist. A remote VPS-to-home connection requires a reachable secured tunnel endpoint; the loopback-only VPS service cannot receive remote clients directly.
+
+OwnTracks enrollment and Family Locator URL integration are not yet automatic.
+
+## Optional Windows development
+
+Docker Compose files remain available for local development only. They are not used by the native VPS installer. With Docker Desktop and Python installed:
+
+```powershell
+python setup.py
+notepad .env
+docker compose up -d --build
+Invoke-RestMethod http://localhost:8080/health
+```
+
+Set HA_URL to the actual Home Assistant LAN address. Local dashboard: http://localhost:8080/admin. Use synthetic data only.
+
+## Developer tests
+
+```bash
+cd server
+npm install
+npm test
+```
+
+Tests use a simulated WebSocket peer and cover authentication, offline handling, routing and request round trips. Live VPS, Caddy and Home Assistant integration testing remain outstanding.
+
+## Project status
+
+Implemented: Node.js/TypeScript relay, static installation credentials, WebSocket routing, reconnecting Python agent, webhook allowlist, read-only dashboard, native systemd deployment and one-command updates.
+
+Outstanding: administrator authentication, persistent registration database, credential lifecycle, rate limits, replay protection, production TLS/WSS deployment, dependency lockfile, automatic enrollment, and end-to-end testing. Location history is not persisted by the relay. The original Family Locator repository is unchanged.
+
+## Troubleshooting
+
+- Missing Docker: pull the current main branch before running deploy.sh; native deployment does not require Docker.
+- Missing Node.js or npm: install system-wide Node.js 22+ and npm. A private nvm installation is not supported by the service.
+- Port already in use: identify the existing listener; stop the old relay deployment if migrating or select a different RELAY_PORT. Do not stop unrelated services.
+- Failed health check: inspect the systemd journal. The script exits nonzero; no automatic rollback is available.
+- frdeploy not found: use ~/.local/bin/frdeploy after successful initial deployment.
