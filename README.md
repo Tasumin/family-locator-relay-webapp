@@ -2,7 +2,7 @@
 
 **Version 0.3.0 · Native Linux deployment · Node.js / TypeScript**
 
-A standalone reverse tunnel relay for Family Locator and Home Assistant. Caddy provides the planned public HTTPS/WSS entry point at `relay.trailvyu.com`. Home Assistant connects outbound, so no inbound ports are needed on the home router.
+A standalone reverse tunnel relay for Family Locator and Home Assistant. Caddy provides the planned public HTTPS/WSS entry point at `trailvyu.com`. Home Assistant connects outbound, so no inbound ports are needed on the home router.
 
 > Development prototype. The public relay is not yet production-ready. Keep the dashboard and relay private until authentication, abuse protection and end-to-end security testing are complete.
 
@@ -73,7 +73,7 @@ Updates pull main using fast-forward only, refuse tracked local changes, rebuild
 | Default port | 18080 |
 | Local configuration | .env and .env.vps |
 | Service identity | Unprivileged systemd dynamic user |
-| Public hostname (planned) | relay.trailvyu.com |
+| Public hostname (planned) | trailvyu.com |
 
 Edit RELAY_PORT in .env.vps to change the port, then redeploy. Never commit .env, runtime.env or device webhook credentials.
 
@@ -107,7 +107,7 @@ OwnTracks -> HTTPS -> Caddy -> Node.js relay
                             Home-side agent -> Home Assistant
 ```
 
-Create a DNS A record named relay in the trailvyu.com zone pointing to the VPS public IPv4 address. The existing host-based Caddy instance can use deploy/Caddyfile.public.example after the public security prerequisites have been met. It forwards only relay routes to 127.0.0.1:18080 and blocks admin and health routes.
+Create or update the apex DNS A record (@) in the trailvyu.com zone to point to the VPS public IPv4 address. Review existing apex records and Caddy site configuration before changing them; do not overwrite an existing website unintentionally. The existing host-based Caddy instance can use deploy/Caddyfile.public.example after the public security prerequisites have been met. It forwards only relay routes to 127.0.0.1:18080 and blocks admin and health routes.
 
 Do not enable this example yet for production traffic. The deployment script intentionally does not modify DNS, Caddy or firewall settings. No separate Caddy container is needed for native VPS deployment.
 

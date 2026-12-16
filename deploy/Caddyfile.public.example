@@ -1,5 +1,5 @@
 # Example for host-based Caddy. Do not enable until public security checks pass.
-relay.trailvyu.com {
+trailvyu.com {
     @admin path /admin /admin/* /health
     respond @admin 403
     @relay path /v1/connect/* /*/api/webhook/*
