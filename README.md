@@ -48,3 +48,7 @@ bash deploy.sh
 ```
 
 Subsequent updates: `~/.local/bin/frdeploy` (or `frdeploy` when ~/.local/bin is on PATH). It pulls main fast-forward only, runs the updated deployment script, rebuilds the relay, starts Compose and checks health. Existing `.env` and `.env.vps` are retained. Change RELAY_PORT in `.env.vps` if needed. Default 18080. Existing system Caddy is untouched; dedicated Caddy binds to loopback. No agent on VPS. No automatic rollback; failed health check exits nonzero. Access dashboard through `ssh -N -L 18080:127.0.0.1:18080 USER@VPS_IP`. Do not expose the unauthenticated dashboard publicly.
+
+## Planned public endpoint
+
+Production hostname: `relay.trailvyu.com`. Create a DNS A record named `relay` in the trailvyu.com zone pointing to the VPS public IPv4 address. See `deploy/Caddyfile.public.example` for a host-based Caddy configuration example. For Docker-based edge Caddy use a shared private network and an appropriate service upstream instead of localhost. Keep the public site disabled until rate limiting, credential lifecycle, replay protection and end-to-end integration/security testing are complete. Admin and health remain private via SSH. No DNS or live Caddy changes are performed by frdeploy.
