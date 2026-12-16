@@ -1,6 +1,6 @@
 # Family Locator Relay Webapp
 
-**Version 0.5.1 · Native Linux deployment · Node.js / TypeScript**
+**Version 0.6.0 · Native Linux deployment · Node.js / TypeScript**
 
 A standalone reverse tunnel relay for Family Locator and Home Assistant. Caddy provides the planned public HTTPS/WSS entry point at `https://trailvyu.com/relay`. Home Assistant connects outbound, so no inbound ports are needed on the home router.
 
@@ -197,3 +197,11 @@ Outstanding: application-native administrator authentication, persistent registr
 - Port already in use: identify the existing listener; stop the old relay deployment if migrating or select a different RELAY_PORT. Do not stop unrelated services.
 - Failed health check: inspect the systemd journal. The script exits nonzero; no automatic rollback is available.
 - frdeploy not found: use ~/.local/bin/frdeploy after successful initial deployment.
+
+## Managed installations and optional Family Locator overlay
+
+Deploy with frdeploy. The authenticated relay admin panel has **Create relay installation**. Copy the returned JSON once into Home Assistant's configuration directory as family_locator_relay.json (keep private, mode 600). Each household has its own installation ID and token; tokens are hashed in the VPS state file /var/lib/family-relay/managed.json. Back up this state privately. No public anonymous registration; the existing Caddy admin authentication is required. No customer login or self-service account billing yet.
+
+The optional ha-overlay/ directory provides a built-in client and installer for the upstream Family Locator version inspected at ffba35f0f7dbf8e778670614285ba94902a80e10. It does not create a separate add-on. Copy both files into a private temporary folder on the Home Assistant machine, then run with Python: python install.py /config/custom_components/family_locator (use the actual config path). On HA OS the host may lack Python; run the installer inside the Home Assistant core container with files under /config. Restart Home Assistant. Set the existing Family Locator public URL to https://trailvyu.com. Do not change the global Home Assistant external URL.
+
+The overlay synchronizes current location and active invitation IDs every two seconds when connected, using the authenticated tunnel; it removes stale managed routes and refuses collisions. It does not register Find My credential endpoints. It uses http://127.0.0.1:8123 by default; set ha_url to the local HA address in the JSON if necessary. Existing static local-test installations remain supported but cannot use automatic registration; create a new managed installation and remove old manual mappings before migrating the same webhook IDs. The overlay must be reapplied after upstream updates; this is not an independent fork or HACS release. No live HA or browser testing has been completed. Keep the pilot controlled.

@@ -1,6 +1,6 @@
 import http,{IncomingMessage,ServerResponse} from 'node:http';
-import {randomBytes,timingSafeEqual} from 'node:crypto';
-import {readFileSync} from 'node:fs';
+import {randomBytes,timingSafeEqual,createHash} from 'node:crypto';
+import {readFileSync,writeFileSync,renameSync,existsSync} from 'node:fs';
 import {WebSocketServer,WebSocket} from 'ws';
 const MAX=65536;
 const raw=JSON.parse(process.env.INSTALLATIONS||'{}') as Record<string,string>;
@@ -12,6 +12,26 @@ const routes=new Map<string,string>();
 for(const [hook,owner] of Object.entries(rawRoutes)){
  if(!/^[a-zA-Z0-9_-]{16,128}$/.test(hook)||typeof owner!=='string'||!credentials.has(owner))throw Error('Invalid webhook route');
  routes.set(hook,owner);
+}
+const statePath=process.env.RELAY_STATE_FILE;
+type Managed={tokens:Record<string,string>;routes:Record<string,string>};
+let managed:Managed={tokens:{},routes:{}};
+const digest=(token:string)=>createHash('sha256').update(token).digest('hex');
+if(statePath&&existsSync(statePath)){
+ managed=JSON.parse(readFileSync(statePath,'utf8'));
+ for(const [id,hash] of Object.entries(managed.tokens)){
+  if(!/^ha-[a-f0-9]{24}$/.test(id)||! /^[a-f0-9]{64}$/.test(hash)||credentials.has(id))throw Error('Invalid managed installation');
+  credentials.set(id,hash);
+ }
+ for(const [hook,id] of Object.entries(managed.routes)){
+  if(!/^(?:[a-f0-9]{48}|fljoin_[A-Za-z0-9_-]{24})$/.test(hook)||!Object.hasOwn(managed.tokens,id)||routes.has(hook))throw Error('Invalid managed routes');
+  routes.set(hook,id);
+ }
+}
+function persist(next:Managed){
+ if(!statePath)throw Error('Managed enrollment disabled');
+ writeFileSync(statePath+'.tmp',JSON.stringify(next),{mode:0o600});
+ renameSync(statePath+'.tmp',statePath);managed=next;
 }
 const windows=new Map<string,{start:number,count:number}>();
 function permit(key:string,limit:number){
@@ -36,6 +56,14 @@ const server=http.createServer(async(req,res)=>{
  if(u.pathname==='/health'&&req.method==='GET')return send(res,200,{status:'ok',connected:peers.size});
  if(u.pathname==='/admin'&&req.method==='GET'){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'"});return res.end(page)}
  if(u.pathname==='/admin/api/status'&&req.method==='GET')return send(res,200,{uptime:Math.floor((Date.now()-started)/1000),requests,errors,rejected,installations:[...credentials.keys()].map(id=>({id,connected:peers.has(id),since:peers.get(id)?.since??null,pending:peers.get(id)?.pending.size??0}))});
+ if(u.pathname==='/admin/api/installations'&&req.method==='POST'){
+  if(!statePath)return send(res,503,{error:'Enrollment disabled'});
+  if(req.headers['x-relay-admin']!=='create-installation'||!['https://trailvyu.com','https://www.trailvyu.com','http://localhost:18080','http://127.0.0.1:18080'].includes(req.headers.origin||''))return send(res,403,{error:'Invalid origin'});
+  if(Object.keys(managed.tokens).length>=1000)return send(res,409,{error:'Installation limit'});
+  const id='ha-'+randomBytes(12).toString('hex'),token=randomBytes(32).toString('hex'),hash=digest(token);
+  persist({tokens:{...managed.tokens,[id]:hash},routes:managed.routes});credentials.set(id,hash);
+  return send(res,201,{installation_id:id,tunnel_token:token,public_url:'https://trailvyu.com',tunnel_url:'wss://trailvyu.com/relay/v1/connect/'+id});
+ }
  const native=/^\/api\/webhook\/([a-zA-Z0-9_-]{16,128})$/.exec(u.pathname);
  const legacy=/^\/([a-zA-Z0-9_-]{1,80})\/api\/webhook\/([a-zA-Z0-9_-]{16,128})$/.exec(u.pathname);
  const hook=native?.[1]||legacy?.[2]||'';
@@ -73,13 +101,28 @@ server.on('upgrade',(req,socket,head)=>{
  if(!permit('upgrade',300)){socket.end('HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n');return}
  const m=/^(?:\/relay)?\/v1\/connect\/([a-zA-Z0-9_-]{1,80})$/.exec(req.url||'');
  const id=m?.[1]||'',token=credentials.get(id);
- if(!token||!equal(req.headers.authorization||'','Bearer '+token)){rejected++;socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');return}
+ const authorization=req.headers.authorization||'';
+ const suppliedToken=authorization.startsWith('Bearer ')?authorization.slice(7):'';
+ if(!token||!equal(Object.hasOwn(managed.tokens,id)?digest(suppliedToken):suppliedToken,token)||!authorization.startsWith('Bearer ')){rejected++;socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');return}
  if(peers.has(id)){socket.end('HTTP/1.1 409 Conflict\r\nConnection: close\r\n\r\n');return}
  wss.handleUpgrade(req,socket,head,ws=>{
  const peer:Peer={ws,pending:new Map(),since:Date.now(),alive:true};peers.set(id,peer);
  ws.on('pong',()=>{peer.alive=true});
  ws.on('error',()=>ws.terminate());
- ws.on('message',data=>{try{const obj=JSON.parse(data.toString());const p=peer.pending.get(obj.id);if(!p)return;clearTimeout(p.timer);peer.pending.delete(obj.id);p.resolve(obj)}catch{}});
+ ws.on('message',data=>{try{const obj=JSON.parse(data.toString());
+ if(obj.type==='sync_hooks'){
+  if(!Object.hasOwn(managed.tokens,id)){ws.send(JSON.stringify({type:'sync_ack',ok:false,error:'Managed installation required'}));return}
+  if(!Array.isArray(obj.hooks)||obj.hooks.length>500||!obj.hooks.every((h:unknown)=>typeof h==='string'&&/^(?:[a-f0-9]{48}|fljoin_[A-Za-z0-9_-]{24})$/.test(h))){ws.send(JSON.stringify({type:'sync_ack',ok:false,error:'Invalid hook list'}));return}
+  const hooks=[...new Set<string>(obj.hooks)];
+  if(hooks.some(h=>routes.has(h)&&routes.get(h)!==id)){ws.send(JSON.stringify({type:'sync_ack',ok:false,error:'Webhook ownership conflict'}));return}
+  const old=Object.keys(managed.routes).filter(h=>managed.routes[h]===id);
+  if(old.length!==hooks.length||hooks.some(h=>managed.routes[h]!==id)){
+   const next={...managed.routes};for(const h of old)delete next[h];for(const h of hooks)next[h]=id;
+   persist({tokens:managed.tokens,routes:next});for(const h of old){routes.delete(h);windows.delete('hook:'+h)}for(const h of hooks)routes.set(h,id);
+  }
+  ws.send(JSON.stringify({type:'sync_ack',ok:true,count:hooks.length}));return;
+ }
+ const p=peer.pending.get(obj.id);if(!p)return;clearTimeout(p.timer);peer.pending.delete(obj.id);p.resolve(obj)}catch{}});
  ws.on('close',()=>{if(peers.get(id)===peer)peers.delete(id);for(const p of peer.pending.values()){clearTimeout(p.timer);p.reject(Error('Disconnected'))}peer.pending.clear()});
  });
 });
