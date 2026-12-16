@@ -1,6 +1,6 @@
 # Family Locator Relay Webapp
 
-**Version 0.4.0 · Native Linux deployment · Node.js / TypeScript**
+**Version 0.4.1 · Native Linux deployment · Node.js / TypeScript**
 
 A standalone reverse tunnel relay for Family Locator and Home Assistant. Caddy provides the planned public HTTPS/WSS entry point at `https://trailvyu.com/relay`. Home Assistant connects outbound, so no inbound ports are needed on the home router.
 
@@ -107,6 +107,19 @@ No new port, DNS record or site block is required if trailvyu.com already resolv
 | Tunnel (planned) | wss://trailvyu.com/relay/v1/connect/local-test |
 | Webhook (planned) | https://trailvyu.com/relay/local-test/api/webhook/WEBHOOK_ID |
 
+For the confirmed TrailVyu VPS layout (trailvyu.com, www.trailvyu.com; existing proxy 127.0.0.1:3000), use the opt-in installer instead of editing manually:
+
+```bash
+frdeploy
+caddy hash-password
+cd ~/family-locator-relay-webapp
+sudo bash deploy/configure-caddy.sh
+```
+
+Paste the generated bcrypt hash when prompted. The installer checks relay health, preserves existing headers, compression and application logging, skips relay access logging, validates the candidate configuration, saves a root-only backup and reloads Caddy. It refuses unexpected routing. Repeat only when changing the password or relay port; ordinary frdeploy updates do not change Caddy. Requires Caddy 2.8+.
+
+Manual alternative:
+
 1. Run frdeploy to update the backend.
 2. Generate a strong administrator password hash interactively on the VPS with `caddy hash-password`.
 3. Open deploy/Caddyfile.public.example and merge its handle blocks into your EXISTING trailvyu.com site block. Replace both hash placeholders with the generated hash. Keep your existing application fallback unchanged. If it uses a top-level reverse_proxy, put that proxy in a final catch-all handle block. Do not create a duplicate site or overwrite unrelated configuration. Use Caddy 2.8+ for basic_auth.
@@ -119,7 +132,7 @@ sudo systemctl reload caddy
 
 The public admin and its API are protected by Caddy HTTP Basic authentication. The backend itself remains loopback-only and private SSH access remains available. Public health, webhook and tunnel routes are blocked by default. A separate deploy/Caddyfile.pilot.example shows optional source-IP-restricted testing for synthetic data only. General public relay operation remains disabled pending production security work. Disable access logging for relay paths or redact webhook URLs; never log credentials or payloads.
 
-The deployment script does not edit your live Caddy configuration. If your existing Caddy is not host-based, adjust its upstream networking before use.
+The ordinary deployment script does not edit your live Caddy configuration; the separate opt-in installer does. If your existing Caddy is not host-based, adjust its upstream networking before use.
 
 ## Home-side tunnel agent
 
