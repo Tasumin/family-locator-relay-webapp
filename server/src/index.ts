@@ -43,7 +43,8 @@ const server=http.createServer(async(req,res)=>{
  const installation=native?owner:legacy?.[1];
  if(!installation||(native&&!owner)||(legacy&&owner&&owner!==installation))return send(res,404,{error:'Not found'});
  if(native&&!permit('hook:'+hook,120))return send(res,429,{error:'Rate limit'});
- if(!['GET','POST','PUT'].includes(req.method||''))return send(res,405,{error:'Method not allowed'});
+ const invite=native&&/^fljoin_[A-Za-z0-9_-]{24}$/.test(hook);
+ if(!(invite?['GET','HEAD']:native?['POST','PUT']:['GET','POST','PUT']).includes(req.method||''))return send(res,405,{error:'Method not allowed'});
  const peer=peers.get(installation); if(!peer||peer.ws.readyState!==WebSocket.OPEN)return send(res,503,{error:'Tunnel offline'});
  if(peer.pending.size>=32)return send(res,429,{error:'Busy'});
  if(Number(req.headers['content-length']||0)>MAX)return send(res,413,{error:'Body too large'});
@@ -55,13 +56,15 @@ const server=http.createServer(async(req,res)=>{
  const reply=await new Promise<Reply>((resolve,reject)=>{
  const timer=setTimeout(()=>{peer.pending.delete(id);reject(Error('Timeout'))},15000);
  peer.pending.set(id,{resolve,reject,timer});
- peer.ws.send(JSON.stringify({id,hook,method:req.method,body:body.toString('base64'),content_type:req.headers['content-type']||'application/octet-stream',query:u.search.slice(1)}),err=>{if(err){clearTimeout(timer);peer.pending.delete(id);reject(err)}});
+ peer.ws.send(JSON.stringify({id,hook,method:req.method,body:body.toString('base64'),content_type:req.headers['content-type']||'application/octet-stream',query:u.search.slice(1),user_agent:(req.headers['user-agent']||'').slice(0,512),accept_language:(req.headers['accept-language']||'').slice(0,256)}),err=>{if(err){clearTimeout(timer);peer.pending.delete(id);reject(err)}});
  });
  const data=Buffer.from(reply.body,'base64');
  if(!Number.isInteger(reply.status)||reply.status<200||reply.status>599||data.length>MAX)throw Error('Invalid response');
  const supplied=reply.content_type||'application/octet-stream';
- const ct=/^(application\/(json|octet-stream)|text\/plain)(\s*;[^\r\n]*)?$/i.test(supplied)?supplied:'application/octet-stream';
- res.writeHead(reply.status,{'Content-Type':ct,'Content-Security-Policy':"sandbox; default-src 'none'",'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(data);
+ const html=!!invite&&/^text\/html(?:\s*;\s*charset=utf-8)?$/i.test(supplied);
+ const ct=html?'text/html; charset=utf-8':/^(application\/(json|octet-stream)|text\/plain)(\s*;[^\r\n]*)?$/i.test(supplied)?supplied:'application/octet-stream';
+ const csp=html?"sandbox allow-scripts allow-top-navigation-by-user-activation allow-top-navigation-to-custom-protocols; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'":"sandbox; default-src 'none'";
+ res.writeHead(reply.status,{'Content-Type':ct,'Content-Security-Policy':csp,'Referrer-Policy':'no-referrer','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(data);
  }catch{errors++;if(!res.headersSent)send(res,502,{error:'Tunnel request failed'});else res.destroy()}
  }catch{if(!res.headersSent)send(res,400,{error:'Invalid request'});else res.destroy()}
 });

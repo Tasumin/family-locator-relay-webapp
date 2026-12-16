@@ -13,11 +13,11 @@ async def main():
                         if msg.type!=aiohttp.WSMsgType.TEXT: continue
                         try:
                             req=json.loads(msg.data); hook=req['hook']; status=403; body=b''; ct='text/plain'
-                            if hook in allowed and req['method'] in ('GET','POST','PUT'):
+                            if hook in allowed and req['method'] in ('GET','HEAD','POST','PUT'):
                                 try:
                                     u=target+'/api/webhook/'+hook
                                     if req.get('query'): u+='?'+req['query']
-                                    async with s.request(req['method'],u,data=base64.b64decode(req['body'],validate=True),headers={'Content-Type':req['content_type']},allow_redirects=False) as res:
+                                    async with s.request(req['method'],u,data=base64.b64decode(req['body'],validate=True),headers={'Content-Type':req['content_type'],'User-Agent':req.get('user_agent',''),'Accept-Language':req.get('accept_language','')},allow_redirects=False) as res:
                                         status=res.status; ct=res.headers.get('Content-Type','application/octet-stream'); body=await res.content.read(MAX+1)
                                         if len(body)>MAX or 300<=status<400: status=502; body=b''
                                 except Exception: status=502; body=b''

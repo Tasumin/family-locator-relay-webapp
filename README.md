@@ -1,6 +1,6 @@
 # Family Locator Relay Webapp
 
-**Version 0.5.0 · Native Linux deployment · Node.js / TypeScript**
+**Version 0.5.1 · Native Linux deployment · Node.js / TypeScript**
 
 A standalone reverse tunnel relay for Family Locator and Home Assistant. Caddy provides the planned public HTTPS/WSS entry point at `https://trailvyu.com/relay`. Home Assistant connects outbound, so no inbound ports are needed on the home router.
 
@@ -147,9 +147,9 @@ frdeploy
 sudo bash deploy/configure-caddy.sh --enable-relay
 ```
 
-The registration command prompts without echoing the ID and stores it in .webhook-routes.json (ignored by Git). Repeat for each device or invite webhook needed; do not register unrelated HA webhooks. Add each ID to the home agent's ALLOWED_HOOKS and restart that agent. Set TUNNEL_URL=wss://trailvyu.com/relay/v1/connect/local-test and use the matching private tunnel token. Do not share tokens or webhook IDs. The agent must actually run on the HA network.
+The registration command accepts a raw ID, full TrailVyu webhook URL (discarding the fragment), or webhook_id JSON line, without echoing the input and stores it in .webhook-routes.json (ignored by Git). Repeat for each device or invite webhook needed; do not register unrelated HA webhooks. Add each ID to the home agent's ALLOWED_HOOKS and restart that agent. Set TUNNEL_URL=wss://trailvyu.com/relay/v1/connect/local-test and use the matching private tunnel token. Do not share tokens or webhook IDs. The agent must actually run on the HA network.
 
-The explicit --enable-relay option opens only native webhook and tunnel paths, retains authenticated admin, skips relay access logs and preserves the existing TrailVyu site. Without the flag, tunnel and webhook paths are blocked. Native routes are limited to 120 requests per minute per registered webhook, with a global WebSocket upgrade limit of 300 per minute. Unknown IDs are rejected before forwarding; registered IDs cannot be reassigned by the registration helper. This is a limited pilot, not a production security certification. HTML invite/Find My pages and automatic registration are not supported by this shared-origin relay; test synthetic location JSON first. To disable public relay traffic rerun configure-caddy.sh without the flag.
+The explicit --enable-relay option opens only native webhook and tunnel paths, retains authenticated admin, skips relay access logs and preserves the existing TrailVyu site. Without the flag, tunnel and webhook paths are blocked. Native routes are limited to 120 requests per minute per registered webhook, with a global WebSocket upgrade limit of 300 per minute. Unknown IDs are rejected before forwarding; registered IDs cannot be reassigned by the registration helper. This is a limited pilot, not a production security certification. Registered fljoin_ invitation pages now allow GET/HEAD and sandboxed HTML with inline scripts but no same-origin privileges; location endpoints allow POST/PUT. Find My credential pages and automatic registration are not supported. Update the home-side client.py too, and add both the fresh invitation ID and the actual phone webhook ID to both allowlists. Do not share invitation URLs or encryption keys. Test with synthetic data first; mobile custom-scheme navigation and live enrollment remain unverified. To disable public relay traffic rerun configure-caddy.sh without the flag.
 
 ## Home-side tunnel agent
 

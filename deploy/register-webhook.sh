@@ -3,12 +3,15 @@ set -Eeuo pipefail
 umask 077
 cd "$(dirname "$0")/.."
 [[ $# == 1 ]] || { echo 'Usage: bash deploy/register-webhook.sh INSTALLATION_ID'; exit 1; }
-read -r -s -p 'Paste the Family Locator webhook ID (not the entire URL): ' HOOK
+read -r -s -p 'Paste the Family Locator webhook ID, URL, or JSON line: ' HOOK
 echo
 printf '%s' "$HOOK" | node --input-type=module -e '
 import {readFileSync,writeFileSync,existsSync,renameSync} from "node:fs";
-const id=process.argv[1],hook=readFileSync(0,"utf8").trim();
-if(!/^[A-Za-z0-9_-]{16,128}$/.test(hook)||!/^[A-Za-z0-9_-]{1,80}$/.test(id))throw Error("Invalid ID");
+const id=process.argv[1];let hook=readFileSync(0,"utf8").trim();
+const match=hook.match(/https:\/\/(?:trailvyu\.com|www\.trailvyu\.com)\/api\/webhook\/([A-Za-z0-9_-]{16,128})(?=[?#\s)\]"<>]|$)/);
+if(match)hook=match[1];
+else {const json=hook.match(/^"webhook_id"\s*:\s*"([A-Za-z0-9_-]+)"\s*,?$/);if(json)hook=json[1];else hook=hook.replace(/^"|"[,]?$|,$/g,"");}
+if(!/^[A-Za-z0-9_-]{16,128}$/.test(hook)||!/^[A-Za-z0-9_-]{1,80}$/.test(id))throw Error("Invalid webhook format: use the raw ID, a TrailVyu webhook URL, or a webhook_id JSON line");
 const line=readFileSync(".env","utf8").split(/\r?\n/).find(l=>l.startsWith("INSTALLATIONS="));
 let val=line.slice(14);if(val.startsWith("\x27")&&val.endsWith("\x27"))val=val.slice(1,-1);
 if(!Object.hasOwn(JSON.parse(val),id))throw Error("Unknown installation");
