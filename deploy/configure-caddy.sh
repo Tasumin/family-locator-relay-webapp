@@ -4,6 +4,9 @@ umask 077
 [[ $EUID == 0 ]] || { echo 'Run with sudo or as root'; exit 1; }
 DIR="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 CFG=/etc/caddy/Caddyfile
+ENABLE_RELAY=0
+if [[ $# == 1 && "$1" == --enable-relay ]]; then ENABLE_RELAY=1; elif [[ $# != 0 ]]; then echo 'Usage: configure-caddy.sh [--enable-relay]'; exit 1; fi
+export ENABLE_RELAY
 for cmd in caddy node curl systemctl flock; do command -v "$cmd" >/dev/null || { echo "Missing $cmd"; exit 1; }; done
 [[ -f "$CFG" && ! -L "$CFG" ]] || { echo 'Expected regular Caddyfile'; exit 1; }
 exec 9>/run/lock/family-relay-caddy.lock
@@ -36,4 +39,4 @@ if ! systemctl reload caddy; then
 fi
 echo "Caddy configured. Backup: $backup"
 echo 'Admin: https://trailvyu.com/relay/admin (username admin)'
-echo 'Public tunnel and webhook paths remain blocked.'
+if [[ "$ENABLE_RELAY" == 1 ]]; then echo 'Native webhook and tunnel paths enabled for registered installations (pilot).'; else echo 'Public tunnel and webhook paths remain blocked.'; fi

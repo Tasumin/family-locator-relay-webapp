@@ -12,3 +12,6 @@ compose.vps.local.yaml
 server/node_modules/
 server/dist/
 .relay-runtime.tmp
+
+.webhook-routes.json
+.webhook-routes.json.tmp

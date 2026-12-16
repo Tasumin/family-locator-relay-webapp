@@ -6,6 +6,19 @@ const MAX=65536;
 const raw=JSON.parse(process.env.INSTALLATIONS||'{}') as Record<string,string>;
 const credentials=new Map(Object.entries(raw));
 for(const [id,token] of credentials) if(!/^[a-zA-Z0-9_-]{1,80}$/.test(id)||typeof token!=='string'||token.length<32) throw Error('Invalid installation configuration');
+const rawRoutes: unknown=JSON.parse(process.env.WEBHOOK_ROUTES||'{}');
+if(!rawRoutes||typeof rawRoutes!=='object'||Array.isArray(rawRoutes))throw Error('Invalid webhook routes');
+const routes=new Map<string,string>();
+for(const [hook,owner] of Object.entries(rawRoutes)){
+ if(!/^[a-zA-Z0-9_-]{16,128}$/.test(hook)||typeof owner!=='string'||!credentials.has(owner))throw Error('Invalid webhook route');
+ routes.set(hook,owner);
+}
+const windows=new Map<string,{start:number,count:number}>();
+function permit(key:string,limit:number){
+ const now=Date.now(),prev=windows.get(key);
+ if(!prev||now-prev.start>=60000){windows.set(key,{start:now,count:1});return true}
+ return ++prev.count<=limit;
+}
 type Reply={status:number;body:string;content_type:string};
 type Pending={resolve:(v:Reply)=>void;reject:(e:Error)=>void;timer:ReturnType<typeof setTimeout>};
 type Peer={ws:WebSocket;pending:Map<string,Pending>;since:number;alive:boolean};
@@ -23,10 +36,15 @@ const server=http.createServer(async(req,res)=>{
  if(u.pathname==='/health'&&req.method==='GET')return send(res,200,{status:'ok',connected:peers.size});
  if(u.pathname==='/admin'&&req.method==='GET'){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'"});return res.end(page)}
  if(u.pathname==='/admin/api/status'&&req.method==='GET')return send(res,200,{uptime:Math.floor((Date.now()-started)/1000),requests,errors,rejected,installations:[...credentials.keys()].map(id=>({id,connected:peers.has(id),since:peers.get(id)?.since??null,pending:peers.get(id)?.pending.size??0}))});
- const m=/^\/([a-zA-Z0-9_-]{1,80})\/api\/webhook\/([a-zA-Z0-9_-]{16,128})$/.exec(u.pathname);
- if(!m)return send(res,404,{error:'Not found'});
+ const native=/^\/api\/webhook\/([a-zA-Z0-9_-]{16,128})$/.exec(u.pathname);
+ const legacy=/^\/([a-zA-Z0-9_-]{1,80})\/api\/webhook\/([a-zA-Z0-9_-]{16,128})$/.exec(u.pathname);
+ const hook=native?.[1]||legacy?.[2]||'';
+ const owner=routes.get(hook);
+ const installation=native?owner:legacy?.[1];
+ if(!installation||(native&&!owner)||(legacy&&owner&&owner!==installation))return send(res,404,{error:'Not found'});
+ if(native&&!permit('hook:'+hook,120))return send(res,429,{error:'Rate limit'});
  if(!['GET','POST','PUT'].includes(req.method||''))return send(res,405,{error:'Method not allowed'});
- const peer=peers.get(m[1]); if(!peer||peer.ws.readyState!==WebSocket.OPEN)return send(res,503,{error:'Tunnel offline'});
+ const peer=peers.get(installation); if(!peer||peer.ws.readyState!==WebSocket.OPEN)return send(res,503,{error:'Tunnel offline'});
  if(peer.pending.size>=32)return send(res,429,{error:'Busy'});
  if(Number(req.headers['content-length']||0)>MAX)return send(res,413,{error:'Body too large'});
  let body:Buffer;try{body=await read(req)}catch{return send(res,413,{error:'Body too large'})}
@@ -37,17 +55,19 @@ const server=http.createServer(async(req,res)=>{
  const reply=await new Promise<Reply>((resolve,reject)=>{
  const timer=setTimeout(()=>{peer.pending.delete(id);reject(Error('Timeout'))},15000);
  peer.pending.set(id,{resolve,reject,timer});
- peer.ws.send(JSON.stringify({id,hook:m[2],method:req.method,body:body.toString('base64'),content_type:req.headers['content-type']||'application/octet-stream',query:u.search.slice(1)}),err=>{if(err){clearTimeout(timer);peer.pending.delete(id);reject(err)}});
+ peer.ws.send(JSON.stringify({id,hook,method:req.method,body:body.toString('base64'),content_type:req.headers['content-type']||'application/octet-stream',query:u.search.slice(1)}),err=>{if(err){clearTimeout(timer);peer.pending.delete(id);reject(err)}});
  });
  const data=Buffer.from(reply.body,'base64');
  if(!Number.isInteger(reply.status)||reply.status<200||reply.status>599||data.length>MAX)throw Error('Invalid response');
- const ct=reply.content_type||'application/octet-stream';
- res.writeHead(reply.status,{'Content-Type':ct,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(data);
+ const supplied=reply.content_type||'application/octet-stream';
+ const ct=/^(application\/(json|octet-stream)|text\/plain)(\s*;[^\r\n]*)?$/i.test(supplied)?supplied:'application/octet-stream';
+ res.writeHead(reply.status,{'Content-Type':ct,'Content-Security-Policy':"sandbox; default-src 'none'",'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(data);
  }catch{errors++;if(!res.headersSent)send(res,502,{error:'Tunnel request failed'});else res.destroy()}
  }catch{if(!res.headersSent)send(res,400,{error:'Invalid request'});else res.destroy()}
 });
 const wss=new WebSocketServer({noServer:true,maxPayload:MAX*4});
 server.on('upgrade',(req,socket,head)=>{
+ if(!permit('upgrade',300)){socket.end('HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n');return}
  const m=/^(?:\/relay)?\/v1\/connect\/([a-zA-Z0-9_-]{1,80})$/.exec(req.url||'');
  const id=m?.[1]||'',token=credentials.get(id);
  if(!token||!equal(req.headers.authorization||'','Bearer '+token)){rejected++;socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');return}

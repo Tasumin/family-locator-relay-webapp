@@ -34,6 +34,7 @@ PORT="$(sed -n 's/^RELAY_PORT=//p' .env.vps)"
 # Parse only the installation JSON, without sourcing shell commands from .env.
 node --input-type=module -e 'import {readFileSync} from "node:fs"; const line=readFileSync(".env","utf8").split(/\r?\n/).find(l=>l.startsWith("INSTALLATIONS=")); if(!line)throw Error("Missing INSTALLATIONS"); let v=line.slice(14); if(v.startsWith("\x27")&&v.endsWith("\x27"))v=v.slice(1,-1); const o=JSON.parse(v); for(const [k,t] of Object.entries(o))if(!/^[A-Za-z0-9_-]{1,80}$/.test(k)||typeof t!=="string"||!/^[A-Za-z0-9_-]{32,}$/.test(t))throw Error("Invalid installation credential"); console.log("INSTALLATIONS=\x27"+JSON.stringify(o)+"\x27");' > .relay-runtime.tmp
 trap 'rm -f .relay-runtime.tmp' EXIT
+node deploy/webhook-env.mjs >> .relay-runtime.tmp
 printf 'PORT=%s\nHOST=127.0.0.1\n' "$PORT" >> .relay-runtime.tmp
 "${SUDO[@]}" install -m 600 .relay-runtime.tmp /etc/family-relay/runtime.env
 NODE="$(command -v node)"

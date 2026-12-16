@@ -1,6 +1,6 @@
 # Family Locator Relay Webapp
 
-**Version 0.4.1 · Native Linux deployment · Node.js / TypeScript**
+**Version 0.5.0 · Native Linux deployment · Node.js / TypeScript**
 
 A standalone reverse tunnel relay for Family Locator and Home Assistant. Caddy provides the planned public HTTPS/WSS entry point at `https://trailvyu.com/relay`. Home Assistant connects outbound, so no inbound ports are needed on the home router.
 
@@ -105,7 +105,7 @@ No new port, DNS record or site block is required if trailvyu.com already resolv
 | Relay base | https://trailvyu.com/relay |
 | Admin | https://trailvyu.com/relay/admin |
 | Tunnel (planned) | wss://trailvyu.com/relay/v1/connect/local-test |
-| Webhook (planned) | https://trailvyu.com/relay/local-test/api/webhook/WEBHOOK_ID |
+| Native Family Locator webhook | https://trailvyu.com/api/webhook/WEBHOOK_ID |
 
 For the confirmed TrailVyu VPS layout (trailvyu.com, www.trailvyu.com; existing proxy 127.0.0.1:3000), use the opt-in installer instead of editing manually:
 
@@ -130,9 +130,26 @@ sudo caddy validate --config /etc/caddy/Caddyfile
 sudo systemctl reload caddy
 ```
 
-The public admin and its API are protected by Caddy HTTP Basic authentication. The backend itself remains loopback-only and private SSH access remains available. Public health, webhook and tunnel routes are blocked by default. A separate deploy/Caddyfile.pilot.example shows optional source-IP-restricted testing for synthetic data only. General public relay operation remains disabled pending production security work. Disable access logging for relay paths or redact webhook URLs; never log credentials or payloads.
+The public admin and its API are protected by Caddy HTTP Basic authentication. The backend itself remains loopback-only and private SSH access remains available. Public health, webhook and tunnel routes are blocked by default. A separate deploy/Caddyfile.pilot.example shows optional source-IP-restricted testing for synthetic data only. General public relay operation remains disabled by default; the explicit pilot option below enables mapped native webhook routes and authenticated tunnels. Production security work remains outstanding. Disable access logging for relay paths or redact webhook URLs; never log credentials or payloads.
 
 The ordinary deployment script does not edit your live Caddy configuration; the separate opt-in installer does. If your existing Caddy is not host-based, adjust its upstream networking before use.
+
+## Native Family Locator pilot (no upstream modification)
+
+Family Locator accepts only an HTTPS origin, so enter **https://trailvyu.com** in its public Home Assistant address field. It appends /api/webhook/WEBHOOK_ID. The relay resolves this exact ID to an installation using a private static map; unknown IDs return 404. The legacy prefixed URLs remain for private development only. Square's plural /api/webhooks/square stays on TrailVyu.
+
+After generating a Family Locator device's webhook, copy the ID privately from the end of its generated URL. On the VPS:
+
+```bash
+cd ~/family-locator-relay-webapp
+bash deploy/register-webhook.sh local-test
+frdeploy
+sudo bash deploy/configure-caddy.sh --enable-relay
+```
+
+The registration command prompts without echoing the ID and stores it in .webhook-routes.json (ignored by Git). Repeat for each device or invite webhook needed; do not register unrelated HA webhooks. Add each ID to the home agent's ALLOWED_HOOKS and restart that agent. Set TUNNEL_URL=wss://trailvyu.com/relay/v1/connect/local-test and use the matching private tunnel token. Do not share tokens or webhook IDs. The agent must actually run on the HA network.
+
+The explicit --enable-relay option opens only native webhook and tunnel paths, retains authenticated admin, skips relay access logs and preserves the existing TrailVyu site. Without the flag, tunnel and webhook paths are blocked. Native routes are limited to 120 requests per minute per registered webhook, with a global WebSocket upgrade limit of 300 per minute. Unknown IDs are rejected before forwarding; registered IDs cannot be reassigned by the registration helper. This is a limited pilot, not a production security certification. HTML invite/Find My pages and automatic registration are not supported by this shared-origin relay; test synthetic location JSON first. To disable public relay traffic rerun configure-caddy.sh without the flag.
 
 ## Home-side tunnel agent
 
@@ -142,7 +159,7 @@ The client uses TUNNEL_URL, TUNNEL_TOKEN, HA_URL and ALLOWED_HOOKS environment v
 
 For local testing with synthetic data, create a webhook-triggered automation in Home Assistant, enable POST, keep local-only enabled and add a persistent notification action. Use its webhook ID in the client allowlist. A remote VPS-to-home connection requires a reachable secured tunnel endpoint; the loopback-only VPS service cannot receive remote clients directly.
 
-OwnTracks enrollment and Family Locator URL integration are not yet automatic.
+OwnTracks enrollment and webhook registration are not yet automatic. Family Locator's public URL can now be the bare HTTPS origin.
 
 ## Optional Windows development
 
