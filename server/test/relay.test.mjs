@@ -30,6 +30,14 @@ test('relay auth, isolation and round trip',async()=>{
  assert.equal((await fetch(base+'/relay/admin')).status,200);
  assert.equal((await (await fetch(base+'/relay/admin/api/status')).json()).installations.length,2);
  const prefixed=await fetch(base+'/relay/one/api/webhook/'+hook,{method:'POST',body:'{"test":true}'});assert.equal(prefixed.status,200);
+ const logs=await (await fetch(base+'/relay/admin/api/logs')).json();
+ assert.ok(logs.events.some(e=>e.event==='webhook'&&e.status===200&&e.payload==='other JSON'));
+ assert.ok(logs.events.some(e=>e.status===503&&e.detail==='Tunnel offline'));
+ assert.ok(logs.events.some(e=>e.event==='authentication_rejected'));
+ assert.ok(!JSON.stringify(logs).includes(hook));assert.ok(!JSON.stringify(logs).includes(token));
+ const hooks=await (await fetch(base+'/relay/admin/api/webhooks')).json();
+ assert.equal(hooks.webhooks.length,2);assert.ok(hooks.webhooks.every(h=>h.hook.length===12));
+ const status=await (await fetch(base+'/relay/admin/api/status')).json();assert.ok(status.totals.received>=9);assert.ok(status.totals.delivered>=4);
  const ws2=new WebSocket(base.replace('http','ws')+'/relay/v1/connect/two',{headers:{Authorization:'Bearer '+'c'.repeat(64)}});await once(ws2,'open');ws2.terminate();
  }finally{ws?.terminate();proc.kill();await once(proc,'exit')}
 });

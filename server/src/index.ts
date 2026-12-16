@@ -45,6 +45,41 @@ type Peer={ws:WebSocket;pending:Map<string,Pending>;since:number;alive:boolean};
 const peers=new Map<string,Peer>();
 let requests=0,errors=0,rejected=0;
 const started=Date.now();
+type EventLog={time:number;level:'info'|'warn'|'error';event:string;installation?:string;hook?:string;method?:string;status?:number;bytes?:number;payload?:string;duration_ms?:number;detail?:string};
+const activity:EventLog[]=[];
+const stats=new Map<string,{received:number;delivered:number;failed:number;last:number;last_success:number|null}>();
+const hookStats=new Map<string,{received:number;delivered:number;failed:number;last:number;last_success:number|null}>();
+const totals={received:0,delivered:0,failed:0};
+const mask=(hook:string)=>digest(hook).slice(0,12);
+function log(event:Omit<EventLog,'time'>){
+ const item={time:Date.now(),...event};activity.push(item);if(activity.length>1000)activity.shift();
+ if(event.event!=='webhook')console.log(JSON.stringify(item));
+}
+function count(map:typeof stats,key:string,status:number){
+ const v=map.get(key)||{received:0,delivered:0,failed:0,last:0,last_success:null};
+ v.received++;v.last=Date.now();if(status>=200&&status<300){v.delivered++;v.last_success=v.last}else v.failed++;map.set(key,v);
+}
+function payloadKind(body:Buffer){
+ if(!body.length)return 'empty';
+ try{
+ const obj=JSON.parse(body.toString('utf8'));const list=Array.isArray(obj)?obj:[obj];
+ const kinds=new Set(list.map(v=>v?._type==='encrypted'?'encrypted':v?._type==='location'?'location':v?._type==='transition'?'transition':v?._type==='status'?'status':'other JSON'));
+ return kinds.size===1?String([...kinds][0]):'mixed JSON';
+ }catch{return 'non-JSON'}
+}
+function webhookLog(res:ServerResponse,hook:string,installation:string|undefined,method:string){
+ const begin=Date.now();let bytes:number|undefined,payload:string|undefined;
+ let detail:string|undefined;
+ const finish=(status:number)=>{
+  totals.received++;if(status>=200&&status<300)totals.delivered++;else totals.failed++;
+  if(installation&&credentials.has(installation))count(stats,installation,status);
+  if(routes.has(hook)&&routes.get(hook)===installation)count(hookStats,hook,status);
+  log({event:'webhook',level:status>=500?'error':status>=400?'warn':'info',installation:installation&&credentials.has(installation)?installation:undefined,hook:mask(hook),method,status,bytes,payload,duration_ms:Date.now()-begin,detail});
+ };
+ let done=false;res.once('finish',()=>{if(!done){done=true;finish(res.statusCode)}});res.once('close',()=>{if(!done){done=true;detail='Client disconnected';finish(499)}});
+ return {body:(b:Buffer)=>{bytes=b.length;payload=payloadKind(b)},reason:(r:string)=>{detail=r}};
+}
+log({event:'startup',level:'info',detail:'Relay service started'});
 function equal(a:string,b:string){const x=Buffer.from(a),y=Buffer.from(b);return x.length===y.length&&timingSafeEqual(x,y)}
 function send(res:ServerResponse,status:number,data:unknown){res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(data))}
 async function read(req:IncomingMessage){const chunks:Buffer[]=[];let size=0;for await(const chunk of req){size+=chunk.length;if(size>MAX)throw Error('body limit');chunks.push(Buffer.from(chunk))}return Buffer.concat(chunks)}
@@ -55,13 +90,15 @@ const server=http.createServer(async(req,res)=>{
  if(u.pathname.startsWith('/relay/')) u.pathname=u.pathname.slice(6);
  if(u.pathname==='/health'&&req.method==='GET')return send(res,200,{status:'ok',connected:peers.size});
  if(u.pathname==='/admin'&&req.method==='GET'){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'"});return res.end(page)}
- if(u.pathname==='/admin/api/status'&&req.method==='GET')return send(res,200,{uptime:Math.floor((Date.now()-started)/1000),requests,errors,rejected,installations:[...credentials.keys()].map(id=>({id,connected:peers.has(id),since:peers.get(id)?.since??null,pending:peers.get(id)?.pending.size??0}))});
+ if(u.pathname==='/admin/api/status'&&req.method==='GET')return send(res,200,{uptime:Math.floor((Date.now()-started)/1000),requests,errors,rejected,totals,installations:[...credentials.keys()].map(id=>({id,connected:peers.has(id),since:peers.get(id)?.since??null,pending:peers.get(id)?.pending.size??0,hooks:[...routes.values()].filter(v=>v===id).length,traffic:stats.get(id)??null}))});
+ if(u.pathname==='/admin/api/logs'&&req.method==='GET')return send(res,200,{capacity:1000,events:activity.slice().reverse()});
+ if(u.pathname==='/admin/api/webhooks'&&req.method==='GET')return send(res,200,{webhooks:[...routes].map(([hook,installation])=>({hook:mask(hook),installation,type:hook.startsWith('fljoin_')?'Invitation':'Location',connected:peers.has(installation),traffic:hookStats.get(hook)??null}))});
  if(u.pathname==='/admin/api/installations'&&req.method==='POST'){
   if(!statePath)return send(res,503,{error:'Enrollment disabled'});
   if(req.headers['x-relay-admin']!=='create-installation'||!['https://trailvyu.com','https://www.trailvyu.com','http://localhost:18080','http://127.0.0.1:18080'].includes(req.headers.origin||''))return send(res,403,{error:'Invalid origin'});
   if(Object.keys(managed.tokens).length>=1000)return send(res,409,{error:'Installation limit'});
   const id='ha-'+randomBytes(12).toString('hex'),token=randomBytes(32).toString('hex'),hash=digest(token);
-  persist({tokens:{...managed.tokens,[id]:hash},routes:managed.routes});credentials.set(id,hash);
+  persist({tokens:{...managed.tokens,[id]:hash},routes:managed.routes});credentials.set(id,hash);log({event:'installation_created',level:'info',installation:id});
   return send(res,201,{installation_id:id,tunnel_token:token,public_url:'https://trailvyu.com',tunnel_url:'wss://trailvyu.com/relay/v1/connect/'+id});
  }
  const native=/^\/api\/webhook\/([a-zA-Z0-9_-]{16,128})$/.exec(u.pathname);
@@ -69,15 +106,17 @@ const server=http.createServer(async(req,res)=>{
  const hook=native?.[1]||legacy?.[2]||'';
  const owner=routes.get(hook);
  const installation=native?owner:legacy?.[1];
- if(!installation||(native&&!owner)||(legacy&&owner&&owner!==installation))return send(res,404,{error:'Not found'});
- if(native&&!permit('hook:'+hook,120))return send(res,429,{error:'Rate limit'});
+ const trace=(native||legacy)?webhookLog(res,hook,installation, ['GET','HEAD','POST','PUT','PATCH','DELETE','OPTIONS'].includes(req.method||'')?req.method!:'OTHER'):undefined;
+ if(!installation||(native&&!owner)||(legacy&&owner&&owner!==installation)){trace?.reason('Unknown or mismatched webhook');return send(res,404,{error:'Not found'})}
+ if(native&&!permit('hook:'+hook,120)){trace?.reason('Rate limited');return send(res,429,{error:'Rate limit'})}
  const invite=native&&/^fljoin_[A-Za-z0-9_-]{24}$/.test(hook);
- if(!(invite?['GET','HEAD']:native?['POST','PUT']:['GET','POST','PUT']).includes(req.method||''))return send(res,405,{error:'Method not allowed'});
- const peer=peers.get(installation); if(!peer||peer.ws.readyState!==WebSocket.OPEN)return send(res,503,{error:'Tunnel offline'});
- if(peer.pending.size>=32)return send(res,429,{error:'Busy'});
- if(Number(req.headers['content-length']||0)>MAX)return send(res,413,{error:'Body too large'});
+ if(!(invite?['GET','HEAD']:native?['POST','PUT']:['GET','POST','PUT']).includes(req.method||'')){trace?.reason('Method not allowed');return send(res,405,{error:'Method not allowed'})}
+ const peer=peers.get(installation); if(!peer||peer.ws.readyState!==WebSocket.OPEN){trace?.reason('Tunnel offline');return send(res,503,{error:'Tunnel offline'})}
+ if(peer.pending.size>=32){trace?.reason('Tunnel busy');return send(res,429,{error:'Busy'})}
+ if(Number(req.headers['content-length']||0)>MAX){trace?.reason('Body too large');return send(res,413,{error:'Body too large'})}
  let body:Buffer;try{body=await read(req)}catch{return send(res,413,{error:'Body too large'})}
- if(peer.pending.size>=32)return send(res,429,{error:'Busy'});
+ if(peer.pending.size>=32){trace?.reason('Tunnel busy');return send(res,429,{error:'Busy'})}
+ trace?.body(body);
  requests++;
  const id=randomBytes(16).toString('hex');
  try{
@@ -92,8 +131,9 @@ const server=http.createServer(async(req,res)=>{
  const html=!!invite&&/^text\/html(?:\s*;\s*charset=utf-8)?$/i.test(supplied);
  const ct=html?'text/html; charset=utf-8':/^(application\/(json|octet-stream)|text\/plain)(\s*;[^\r\n]*)?$/i.test(supplied)?supplied:'application/octet-stream';
  const csp=html?"sandbox allow-scripts allow-top-navigation-by-user-activation allow-top-navigation-to-custom-protocols; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'":"sandbox; default-src 'none'";
+ trace?.reason('Home Assistant HTTP response');
  res.writeHead(reply.status,{'Content-Type':ct,'Content-Security-Policy':csp,'Referrer-Policy':'no-referrer','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(data);
- }catch{errors++;if(!res.headersSent)send(res,502,{error:'Tunnel request failed'});else res.destroy()}
+ }catch(e){trace?.reason(e instanceof Error&&e.message==='Timeout'?'Tunnel timeout':e instanceof Error&&e.message==='Disconnected'?'Tunnel disconnected':'Tunnel request failed');errors++;if(!res.headersSent)send(res,502,{error:'Tunnel request failed'});else res.destroy()}
  }catch{if(!res.headersSent)send(res,400,{error:'Invalid request'});else res.destroy()}
 });
 const wss=new WebSocketServer({noServer:true,maxPayload:MAX*4});
@@ -103,12 +143,12 @@ server.on('upgrade',(req,socket,head)=>{
  const id=m?.[1]||'',token=credentials.get(id);
  const authorization=req.headers.authorization||'';
  const suppliedToken=authorization.startsWith('Bearer ')?authorization.slice(7):'';
- if(!token||!equal(Object.hasOwn(managed.tokens,id)?digest(suppliedToken):suppliedToken,token)||!authorization.startsWith('Bearer ')){rejected++;socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');return}
+ if(!token||!equal(Object.hasOwn(managed.tokens,id)?digest(suppliedToken):suppliedToken,token)||!authorization.startsWith('Bearer ')){rejected++;log({event:'authentication_rejected',level:'warn',installation:credentials.has(id)?id:undefined,detail:'Invalid tunnel credentials'});socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');return}
  if(peers.has(id)){socket.end('HTTP/1.1 409 Conflict\r\nConnection: close\r\n\r\n');return}
  wss.handleUpgrade(req,socket,head,ws=>{
- const peer:Peer={ws,pending:new Map(),since:Date.now(),alive:true};peers.set(id,peer);
+ const peer:Peer={ws,pending:new Map(),since:Date.now(),alive:true};peers.set(id,peer);log({event:'tunnel_connected',level:'info',installation:id});
  ws.on('pong',()=>{peer.alive=true});
- ws.on('error',()=>ws.terminate());
+ ws.on('error',()=>{log({event:'tunnel_error',level:'error',installation:id});ws.terminate()});
  ws.on('message',data=>{try{const obj=JSON.parse(data.toString());
  if(obj.type==='sync_hooks'){
   if(!Object.hasOwn(managed.tokens,id)){ws.send(JSON.stringify({type:'sync_ack',ok:false,error:'Managed installation required'}));return}
@@ -118,12 +158,12 @@ server.on('upgrade',(req,socket,head)=>{
   const old=Object.keys(managed.routes).filter(h=>managed.routes[h]===id);
   if(old.length!==hooks.length||hooks.some(h=>managed.routes[h]!==id)){
    const next={...managed.routes};for(const h of old)delete next[h];for(const h of hooks)next[h]=id;
-   persist({tokens:managed.tokens,routes:next});for(const h of old){routes.delete(h);windows.delete('hook:'+h)}for(const h of hooks)routes.set(h,id);
+   persist({tokens:managed.tokens,routes:next});for(const h of old){routes.delete(h);windows.delete('hook:'+h);if(!hooks.includes(h))hookStats.delete(h)}for(const h of hooks)routes.set(h,id);
   }
-  ws.send(JSON.stringify({type:'sync_ack',ok:true,count:hooks.length}));return;
+  log({event:'webhooks_synchronized',level:'info',installation:id,detail:String(hooks.length)+' registered webhooks'});ws.send(JSON.stringify({type:'sync_ack',ok:true,count:hooks.length}));return;
  }
  const p=peer.pending.get(obj.id);if(!p)return;clearTimeout(p.timer);peer.pending.delete(obj.id);p.resolve(obj)}catch{}});
- ws.on('close',()=>{if(peers.get(id)===peer)peers.delete(id);for(const p of peer.pending.values()){clearTimeout(p.timer);p.reject(Error('Disconnected'))}peer.pending.clear()});
+ ws.on('close',()=>{log({event:'tunnel_disconnected',level:'warn',installation:id});if(peers.get(id)===peer)peers.delete(id);for(const p of peer.pending.values()){clearTimeout(p.timer);p.reject(Error('Disconnected'))}peer.pending.clear()});
  });
 });
 const heartbeat=setInterval(()=>{for(const p of peers.values()){if(!p.alive){p.ws.terminate();continue}p.alive=false;p.ws.ping()}},20000);heartbeat.unref();
