@@ -1,0 +1,21 @@
+services:
+  caddy:
+    image: caddy:2
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    depends_on: [relay]
+  relay:
+    build: .
+    environment:
+      INSTALLATIONS: '${INSTALLATIONS}'
+  client:
+    build: .
+    command: ["python", "-u", "client.py"]
+    environment:
+      TUNNEL_URL: ws://caddy:8080/v1/connect/local-test
+      TUNNEL_TOKEN: '${TUNNEL_TOKEN}'
+      HA_URL: '${HA_URL}'
+      ALLOWED_HOOKS: '${ALLOWED_HOOKS}'
+    depends_on: [caddy]
