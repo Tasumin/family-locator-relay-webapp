@@ -36,3 +36,15 @@ With Node 22 installed, cd server, npm install, npm test. Tests use a simulated 
 ## Limitations
 
 Static installation credentials in environment, in-memory status, no SQLite or registration UI yet. Dashboard uses native HTML/JS rather than React to minimize local dependencies. HTTP/WS only; no production deployment. Add TLS, authenticated administration, registration and rotation, abuse/rate limits, replay protection, dependency lockfile and security testing before exposing any route publicly. No location persistence or payload logging by design. Existing Python setup helper and agent remain. The original Python relay is available in Git history.
+
+## VPS install and updates (private mode)
+
+Authenticate Git on the VPS for this private repo, then run:
+
+```bash
+git clone https://github.com/Tasumin/family-locator-relay-webapp.git
+cd family-locator-relay-webapp
+bash deploy.sh
+```
+
+Subsequent updates: `~/.local/bin/frdeploy` (or `frdeploy` when ~/.local/bin is on PATH). It pulls main fast-forward only, runs the updated deployment script, rebuilds the relay, starts Compose and checks health. Existing `.env` and `.env.vps` are retained. Change RELAY_PORT in `.env.vps` if needed. Default 18080. Existing system Caddy is untouched; dedicated Caddy binds to loopback. No agent on VPS. No automatic rollback; failed health check exits nonzero. Access dashboard through `ssh -N -L 18080:127.0.0.1:18080 USER@VPS_IP`. Do not expose the unauthenticated dashboard publicly.

@@ -1,0 +1,14 @@
+services:
+  relay:
+    build: ./server
+    environment:
+      INSTALLATIONS: '${INSTALLATIONS}'
+    restart: unless-stopped
+  caddy:
+    image: caddy:2
+    ports:
+      - '127.0.0.1:${RELAY_PORT:-18080}:8080'
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    depends_on: [relay]
+    restart: unless-stopped
