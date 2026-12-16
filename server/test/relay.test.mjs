@@ -19,5 +19,9 @@ test('relay auth, isolation and round trip',async()=>{
  assert.equal(response.status,200);assert.deepEqual(await response.json(),{test:true});
  assert.equal((await fetch(base+'/two/api/webhook/'+hook)).status,503);
  assert.equal((await (await fetch(base+'/health')).json()).connected,1);
+ assert.equal((await fetch(base+'/relay/admin')).status,200);
+ assert.equal((await (await fetch(base+'/relay/admin/api/status')).json()).installations.length,2);
+ const prefixed=await fetch(base+'/relay/one/api/webhook/'+hook,{method:'POST',body:'{"test":true}'});assert.equal(prefixed.status,200);
+ const ws2=new WebSocket(base.replace('http','ws')+'/relay/v1/connect/two',{headers:{Authorization:'Bearer '+'c'.repeat(64)}});await once(ws2,'open');ws2.terminate();
  }finally{ws?.terminate();proc.kill();await once(proc,'exit')}
 });

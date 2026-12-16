@@ -19,6 +19,7 @@ const page=readFileSync(new URL('../public/index.html',import.meta.url));
 const server=http.createServer(async(req,res)=>{
  try{
  const u=new URL(req.url||'/','http://localhost');
+ if(u.pathname.startsWith('/relay/')) u.pathname=u.pathname.slice(6);
  if(u.pathname==='/health'&&req.method==='GET')return send(res,200,{status:'ok',connected:peers.size});
  if(u.pathname==='/admin'&&req.method==='GET'){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'"});return res.end(page)}
  if(u.pathname==='/admin/api/status'&&req.method==='GET')return send(res,200,{uptime:Math.floor((Date.now()-started)/1000),requests,errors,rejected,installations:[...credentials.keys()].map(id=>({id,connected:peers.has(id),since:peers.get(id)?.since??null,pending:peers.get(id)?.pending.size??0}))});
@@ -47,7 +48,7 @@ const server=http.createServer(async(req,res)=>{
 });
 const wss=new WebSocketServer({noServer:true,maxPayload:MAX*4});
 server.on('upgrade',(req,socket,head)=>{
- const m=/^\/v1\/connect\/([a-zA-Z0-9_-]{1,80})$/.exec(req.url||'');
+ const m=/^(?:\/relay)?\/v1\/connect\/([a-zA-Z0-9_-]{1,80})$/.exec(req.url||'');
  const id=m?.[1]||'',token=credentials.get(id);
  if(!token||!equal(req.headers.authorization||'','Bearer '+token)){rejected++;socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');return}
  if(peers.has(id)){socket.end('HTTP/1.1 409 Conflict\r\nConnection: close\r\n\r\n');return}

@@ -1,0 +1,18 @@
+# OPTIONAL restricted pilot only, synthetic data, after admin setup.
+# Insert these two handles BEFORE the generic handle /relay/* in the existing
+# trailvyu.com site block. Replace 192.0.2.1 with the trusted client public IP.
+# Do not use this example for general public traffic.
+@relay_tunnel {
+    path_regexp tunnel ^/relay/v1/connect/[A-Za-z0-9_-]{1,80}$
+    remote_ip 192.0.2.1
+}
+handle @relay_tunnel {
+    reverse_proxy 127.0.0.1:18080
+}
+@relay_hook {
+    path_regexp hook ^/relay/[A-Za-z0-9_-]{1,80}/api/webhook/[A-Za-z0-9_-]{16,128}$
+    remote_ip 192.0.2.1
+}
+handle @relay_hook {
+    reverse_proxy 127.0.0.1:18080
+}

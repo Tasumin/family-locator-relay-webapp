@@ -1,8 +1,8 @@
 # Family Locator Relay Webapp
 
-**Version 0.3.0 · Native Linux deployment · Node.js / TypeScript**
+**Version 0.4.0 · Native Linux deployment · Node.js / TypeScript**
 
-A standalone reverse tunnel relay for Family Locator and Home Assistant. Caddy provides the planned public HTTPS/WSS entry point at `trailvyu.com`. Home Assistant connects outbound, so no inbound ports are needed on the home router.
+A standalone reverse tunnel relay for Family Locator and Home Assistant. Caddy provides the planned public HTTPS/WSS entry point at `https://trailvyu.com/relay`. Home Assistant connects outbound, so no inbound ports are needed on the home router.
 
 > Development prototype. The public relay is not yet production-ready. Keep the dashboard and relay private until authentication, abuse protection and end-to-end security testing are complete.
 
@@ -73,7 +73,7 @@ Updates pull main using fast-forward only, refuse tracked local changes, rebuild
 | Default port | 18080 |
 | Local configuration | .env and .env.vps |
 | Service identity | Unprivileged systemd dynamic user |
-| Public hostname (planned) | trailvyu.com |
+| Public base URL | https://trailvyu.com/relay |
 
 Edit RELAY_PORT in .env.vps to change the port, then redeploy. Never commit .env, runtime.env or device webhook credentials.
 
@@ -94,22 +94,32 @@ Access the private dashboard from your workstation:
 ssh -N -L 18080:127.0.0.1:18080 USER@VPS_IP
 ```
 
-Open http://localhost:18080/admin. The read-only dashboard shows connection state, request counters and uptime. It has no login yet; do not expose it publicly.
+Open http://localhost:18080/admin. The read-only dashboard shows connection state, request counters and uptime. Direct local access has no login; the public admin example requires Caddy Basic authentication.
 
-## Caddy and public connectivity (planned)
+## Caddy: share TrailVyu's existing HTTPS site
 
-Architecture:
+No new port, DNS record or site block is required if trailvyu.com already resolves to this VPS. The relay listens on 127.0.0.1:18080. Caddy shares port 443 with the existing TrailVyu app using path routing.
 
-```text
-OwnTracks -> HTTPS -> Caddy -> Node.js relay
-                                 ^
-                                 | outbound WSS from home
-                            Home-side agent -> Home Assistant
+| Endpoint | URL |
+|---|---|
+| Relay base | https://trailvyu.com/relay |
+| Admin | https://trailvyu.com/relay/admin |
+| Tunnel (planned) | wss://trailvyu.com/relay/v1/connect/local-test |
+| Webhook (planned) | https://trailvyu.com/relay/local-test/api/webhook/WEBHOOK_ID |
+
+1. Run frdeploy to update the backend.
+2. Generate a strong administrator password hash interactively on the VPS with `caddy hash-password`.
+3. Open deploy/Caddyfile.public.example and merge its handle blocks into your EXISTING trailvyu.com site block. Replace both hash placeholders with the generated hash. Keep your existing application fallback unchanged. If it uses a top-level reverse_proxy, put that proxy in a final catch-all handle block. Do not create a duplicate site or overwrite unrelated configuration. Use Caddy 2.8+ for basic_auth.
+4. Validate and reload (assuming the standard host-based service and config path):
+
+```bash
+sudo caddy validate --config /etc/caddy/Caddyfile
+sudo systemctl reload caddy
 ```
 
-Create or update the apex DNS A record (@) in the trailvyu.com zone to point to the VPS public IPv4 address. Review existing apex records and Caddy site configuration before changing them; do not overwrite an existing website unintentionally. The existing host-based Caddy instance can use deploy/Caddyfile.public.example after the public security prerequisites have been met. It forwards only relay routes to 127.0.0.1:18080 and blocks admin and health routes.
+The public admin and its API are protected by Caddy HTTP Basic authentication. The backend itself remains loopback-only and private SSH access remains available. Public health, webhook and tunnel routes are blocked by default. A separate deploy/Caddyfile.pilot.example shows optional source-IP-restricted testing for synthetic data only. General public relay operation remains disabled pending production security work. Disable access logging for relay paths or redact webhook URLs; never log credentials or payloads.
 
-Do not enable this example yet for production traffic. The deployment script intentionally does not modify DNS, Caddy or firewall settings. No separate Caddy container is needed for native VPS deployment.
+The deployment script does not edit your live Caddy configuration. If your existing Caddy is not host-based, adjust its upstream networking before use.
 
 ## Home-side tunnel agent
 
@@ -148,7 +158,7 @@ Tests use a simulated WebSocket peer and cover authentication, offline handling,
 
 Implemented: Node.js/TypeScript relay, static installation credentials, WebSocket routing, reconnecting Python agent, webhook allowlist, read-only dashboard, native systemd deployment and one-command updates.
 
-Outstanding: administrator authentication, persistent registration database, credential lifecycle, rate limits, replay protection, production TLS/WSS deployment, dependency lockfile, automatic enrollment, and end-to-end testing. Location history is not persisted by the relay. The original Family Locator repository is unchanged.
+Outstanding: application-native administrator authentication, persistent registration database, credential lifecycle, rate limits, replay protection, production TLS/WSS deployment, dependency lockfile, automatic enrollment, and end-to-end testing. Location history is not persisted by the relay. The original Family Locator repository is unchanged.
 
 ## Troubleshooting
 

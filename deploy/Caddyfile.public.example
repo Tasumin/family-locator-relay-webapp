@@ -1,12 +1,23 @@
-# Example for host-based Caddy. Do not enable until public security checks pass.
-trailvyu.com {
-    @admin path /admin /admin/* /health
-    respond @admin 403
-    @relay path /v1/connect/* /*/api/webhook/*
-    handle @relay {
-        reverse_proxy 127.0.0.1:18080
+# Import inside the EXISTING trailvyu.com site block, before its catch-all handle.
+# This is a restricted admin-only example. Replace the placeholder with a Caddy
+# password hash generated interactively using: caddy hash-password
+# Keep the secret hash in the VPS Caddy config, not in Git.
+# Public webhook/tunnel traffic stays blocked until production security testing.
+handle /relay/admin {
+    basic_auth {
+        admin REPLACE_WITH_CADDY_PASSWORD_HASH
     }
-    handle {
-        respond 404
+    reverse_proxy 127.0.0.1:18080
+}
+handle /relay/admin/* {
+    basic_auth {
+        admin REPLACE_WITH_CADDY_PASSWORD_HASH
     }
+    reverse_proxy 127.0.0.1:18080
+}
+handle /relay/* {
+    respond 403
+}
+handle /relay {
+    redir /relay/admin 302
 }
