@@ -1,5 +1,5 @@
 import http,{IncomingMessage,ServerResponse} from 'node:http';
-import {randomBytes,timingSafeEqual,createHash} from 'node:crypto';
+import {randomBytes,timingSafeEqual,createHash,scrypt} from 'node:crypto';
 import {readFileSync,writeFileSync,renameSync,existsSync} from 'node:fs';
 import {WebSocketServer,WebSocket} from 'ws';
 const MAX=65536;
@@ -14,7 +14,8 @@ for(const [hook,owner] of Object.entries(rawRoutes)){
  routes.set(hook,owner);
 }
 const statePath=process.env.RELAY_STATE_FILE;
-type Managed={tokens:Record<string,string>;routes:Record<string,string>};
+type Household={id:string;name:string;email:string;salt:string;password:string;installation:string|null};
+type Managed={tokens:Record<string,string>;routes:Record<string,string>;households?:Record<string,Household>;invites?:Record<string,number>;pairings?:Record<string,{household:string;expires:number}>};
 let managed:Managed={tokens:{},routes:{}};
 const digest=(token:string)=>createHash('sha256').update(token).digest('hex');
 if(statePath&&existsSync(statePath)){
@@ -29,10 +30,28 @@ if(statePath&&existsSync(statePath)){
  }
 }
 function persist(next:Managed){
+ next={...managed,...next};
  if(!statePath)throw Error('Managed enrollment disabled');
  writeFileSync(statePath+'.tmp',JSON.stringify(next),{mode:0o600});
  renameSync(statePath+'.tmp',statePath);managed=next;
 }
+const sessions=new Map<string,{household:string;expires:number}>();
+const portalOrigin='https://trailvyu.com';
+const accountPage=readFileSync(new URL('../public/account.html',import.meta.url));
+const randomSecret=()=>randomBytes(32).toString('hex');
+const hashPassword=(password:string,salt:string)=>new Promise<string>((resolve,reject)=>scrypt(password,salt,64,{N:32768,r:8,p:1,maxmem:64*1024*1024},(err,key)=>err?reject(err):resolve(key.toString('hex'))));
+function householdSession(req:IncomingMessage){
+ const cookie=(req.headers.cookie||'').split(';').map(x=>x.trim()).find(x=>x.startsWith('__Secure-fl_session='));
+ const key=cookie?.slice('__Secure-fl_session='.length)||'';
+ const session=sessions.get(digest(key));
+ if(!session||session.expires<Date.now())return null;
+ const household=managed.households?.[session.household];return household?{household,key:digest(key)}:null;
+}
+function sessionCookie(res:ServerResponse,household:string){
+ const token=randomSecret();sessions.set(digest(token),{household,expires:Date.now()+12*3600000});
+ res.setHeader('Set-Cookie','__Secure-fl_session='+token+'; Path=/relay/account; Secure; HttpOnly; SameSite=Strict; Max-Age=43200');
+}
+const cleanup=setInterval(()=>{for(const [k,v] of sessions)if(v.expires<Date.now())sessions.delete(k)},60000);cleanup.unref();
 const windows=new Map<string,{start:number,count:number}>();
 function permit(key:string,limit:number){
  const now=Date.now(),prev=windows.get(key);
@@ -84,11 +103,80 @@ function equal(a:string,b:string){const x=Buffer.from(a),y=Buffer.from(b);return
 function send(res:ServerResponse,status:number,data:unknown){res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(data))}
 async function read(req:IncomingMessage){const chunks:Buffer[]=[];let size=0;for await(const chunk of req){size+=chunk.length;if(size>MAX)throw Error('body limit');chunks.push(Buffer.from(chunk))}return Buffer.concat(chunks)}
 const page=readFileSync(new URL('../public/index.html',import.meta.url));
+async function accountJSON(req:IncomingMessage){
+ const b=await read(req);if(b.length>4096)throw Error('Account body limit');
+ const x=JSON.parse(b.toString('utf8'));if(!x||typeof x!=='object'||Array.isArray(x))throw Error('Invalid body');return x;
+}
+function portalMutation(req:IncomingMessage){return req.headers.origin===portalOrigin&&req.headers['x-fl-action']==='1'&&String(req.headers['content-type']||'').startsWith('application/json')}
+function accountPublic(h:Household){return {id:h.id,name:h.name,email:h.email,installation:h.installation,connected:!!h.installation&&peers.has(h.installation)}}
 const server=http.createServer(async(req,res)=>{
  try{
  const u=new URL(req.url||'/','http://localhost');
  if(u.pathname.startsWith('/relay/')) u.pathname=u.pathname.slice(6);
  if(u.pathname==='/health'&&req.method==='GET')return send(res,200,{status:'ok',connected:peers.size});
+ if(u.pathname==='/account'&&req.method==='GET'){
+  res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"});return res.end(accountPage);
+ }
+ if(u.pathname==='/admin/api/account-invites'&&req.method==='POST'){
+  if(!statePath)return send(res,503,{error:'Enrollment disabled'});
+  if(req.headers.origin!==portalOrigin||req.headers['x-relay-admin']!=='create-account-invite')return send(res,403,{error:'Invalid origin'});
+  const invites=Object.fromEntries(Object.entries(managed.invites||{}).filter(([,v])=>v>Date.now()));
+  if(Object.keys(invites).length>=100)return send(res,409,{error:'Invite limit'});
+  const code=randomSecret();invites[digest(code)]=Date.now()+86400000;persist({...managed,invites});
+  return send(res,201,{invite_code:code,registration_url:portalOrigin+'/relay/account',expires_in:86400});
+ }
+ if(u.pathname.startsWith('/account/api/')){
+  if(!statePath)return send(res,503,{error:'Enrollment disabled'});
+  const action=u.pathname.slice('/account/api/'.length);
+  if(action==='me'&&req.method==='GET'){
+   const auth=householdSession(req);return auth?send(res,200,accountPublic(auth.household)):send(res,401,{error:'Sign in required'});
+  }
+  if(req.method!=='POST')return send(res,405,{error:'Method not allowed'});
+  if(!portalMutation(req))return send(res,403,{error:'Invalid origin'});
+  if(!permit('account:'+action,action==='login'||action==='register'?15:60))return send(res,429,{error:'Try again later'});
+  if(action==='register'||action==='login'){
+   const x=await accountJSON(req),email=typeof x.email==='string'?x.email.trim().toLowerCase():'',password=typeof x.password==='string'?x.password:'';
+   if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.length>254||password.length<12||password.length>128)return send(res,400,{error:'Enter a valid email and password of 12–128 characters'});
+   if(action==='register'){
+    const name=typeof x.name==='string'?x.name.trim():'',invite=typeof x.invite==='string'?x.invite.trim():'';
+    if(!name||name.length>80||!/^[a-f0-9]{64}$/.test(invite)||!(managed.invites?.[digest(invite)]!>Date.now()))return send(res,400,{error:'Invalid or expired household invitation'});
+    if(Object.keys(managed.households||{}).length>=1000)return send(res,409,{error:'Account limit'});
+    const salt=randomBytes(16).toString('hex'),hash=await hashPassword(password,salt);
+    if(!(managed.invites?.[digest(invite)]!>Date.now())||Object.values(managed.households||{}).some(h=>h.email===email))return send(res,409,{error:'Registration unavailable'});
+    const id='home-'+randomBytes(12).toString('hex'),household:Household={id,name,email,salt,password:hash,installation:null};
+    const invites={...managed.invites};delete invites[digest(invite)];
+    persist({...managed,invites,households:{...managed.households,[id]:household}});sessionCookie(res,id);
+    log({event:'household_created',level:'info'});return send(res,201,accountPublic(household));
+   }
+   const household=Object.values(managed.households||{}).find(h=>h.email===email);
+   const hash=await hashPassword(password,household?.salt||'0'.repeat(32));
+   if(!household||!equal(hash,household.password))return send(res,401,{error:'Invalid email or password'});
+   const old=householdSession(req);if(old)sessions.delete(old.key);
+   sessionCookie(res,household.id);return send(res,200,accountPublic(household));
+  }
+  const auth=householdSession(req);if(!auth)return send(res,401,{error:'Sign in required'});
+  if(action==='logout'){sessions.delete(auth.key);res.setHeader('Set-Cookie','__Secure-fl_session=; Path=/relay/account; Secure; HttpOnly; SameSite=Strict; Max-Age=0');return send(res,200,{ok:true})}
+  if(action==='pair'){
+   if(auth.household.installation)return send(res,409,{error:'Home Assistant is already paired; contact the administrator to reset'});
+   const pairings=Object.fromEntries(Object.entries(managed.pairings||{}).filter(([,v])=>v.expires>Date.now()&&v.household!==auth.household.id));
+   const code=randomBytes(12).toString('hex');pairings[digest(code)]={household:auth.household.id,expires:Date.now()+600000};persist({...managed,pairings});
+   return send(res,201,{pairing_code:code,expires_in:600});
+  }
+  return send(res,404,{error:'Not found'});
+ }
+ if(u.pathname==='/v1/pair'&&req.method==='POST'){
+  if(!statePath)return send(res,503,{error:'Enrollment disabled'});
+  if(!permit('pair-exchange',60))return send(res,429,{error:'Try again later'});
+  const x=await accountJSON(req),code=typeof x.code==='string'?x.code.trim().toLowerCase():'';
+  if(!/^[a-f0-9]{24}$/.test(code))return send(res,400,{error:'Invalid pairing code'});
+  const key=digest(code),pair=managed.pairings?.[key],household=pair&&managed.households?.[pair.household];
+  if(!pair||pair.expires<=Date.now()||!household||household.installation)return send(res,400,{error:'Invalid or expired pairing code'});
+  const id='ha-'+randomBytes(12).toString('hex'),token=randomSecret(),hash=digest(token);
+  const pairings={...managed.pairings};delete pairings[key];
+  persist({...managed,pairings,tokens:{...managed.tokens,[id]:hash},households:{...managed.households,[household.id]:{...household,installation:id}}});
+  credentials.set(id,hash);log({event:'household_paired',level:'info',installation:id});
+  return send(res,201,{installation_id:id,tunnel_token:token});
+ }
  if(u.pathname==='/admin'&&req.method==='GET'){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'"});return res.end(page)}
  if(u.pathname==='/admin/api/status'&&req.method==='GET')return send(res,200,{uptime:Math.floor((Date.now()-started)/1000),requests,errors,rejected,totals,installations:[...credentials.keys()].map(id=>({id,connected:peers.has(id),since:peers.get(id)?.since??null,pending:peers.get(id)?.pending.size??0,hooks:[...routes.values()].filter(v=>v===id).length,traffic:stats.get(id)??null}))});
  if(u.pathname==='/admin/api/logs'&&req.method==='GET')return send(res,200,{capacity:1000,events:activity.slice().reverse()});
