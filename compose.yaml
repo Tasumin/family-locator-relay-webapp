@@ -7,11 +7,14 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
     depends_on: [relay]
   relay:
-    build: .
+    build: ./server
     environment:
       INSTALLATIONS: '${INSTALLATIONS}'
+    restart: unless-stopped
   client:
-    build: .
+    build:
+      context: .
+      dockerfile: Dockerfile
     command: ["python", "-u", "client.py"]
     environment:
       TUNNEL_URL: ws://caddy:8080/v1/connect/local-test
@@ -19,3 +22,4 @@ services:
       HA_URL: '${HA_URL}'
       ALLOWED_HOOKS: '${ALLOWED_HOOKS}'
     depends_on: [caddy]
+    restart: unless-stopped

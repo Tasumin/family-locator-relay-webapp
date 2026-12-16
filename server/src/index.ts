@@ -1,0 +1,63 @@
+import http,{IncomingMessage,ServerResponse} from 'node:http';
+import {randomBytes,timingSafeEqual} from 'node:crypto';
+import {readFileSync} from 'node:fs';
+import {WebSocketServer,WebSocket} from 'ws';
+const MAX=65536;
+const raw=JSON.parse(process.env.INSTALLATIONS||'{}') as Record<string,string>;
+const credentials=new Map(Object.entries(raw));
+for(const [id,token] of credentials) if(!/^[a-zA-Z0-9_-]{1,80}$/.test(id)||typeof token!=='string'||token.length<32) throw Error('Invalid installation configuration');
+type Reply={status:number;body:string;content_type:string};
+type Pending={resolve:(v:Reply)=>void;reject:(e:Error)=>void;timer:ReturnType<typeof setTimeout>};
+type Peer={ws:WebSocket;pending:Map<string,Pending>;since:number;alive:boolean};
+const peers=new Map<string,Peer>();
+let requests=0,errors=0,rejected=0;
+const started=Date.now();
+function equal(a:string,b:string){const x=Buffer.from(a),y=Buffer.from(b);return x.length===y.length&&timingSafeEqual(x,y)}
+function send(res:ServerResponse,status:number,data:unknown){res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(data))}
+async function read(req:IncomingMessage){const chunks:Buffer[]=[];let size=0;for await(const chunk of req){size+=chunk.length;if(size>MAX)throw Error('body limit');chunks.push(Buffer.from(chunk))}return Buffer.concat(chunks)}
+const page=readFileSync(new URL('../public/index.html',import.meta.url));
+const server=http.createServer(async(req,res)=>{
+ try{
+ const u=new URL(req.url||'/','http://localhost');
+ if(u.pathname==='/health'&&req.method==='GET')return send(res,200,{status:'ok',connected:peers.size});
+ if(u.pathname==='/admin'&&req.method==='GET'){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'"});return res.end(page)}
+ if(u.pathname==='/admin/api/status'&&req.method==='GET')return send(res,200,{uptime:Math.floor((Date.now()-started)/1000),requests,errors,rejected,installations:[...credentials.keys()].map(id=>({id,connected:peers.has(id),since:peers.get(id)?.since??null,pending:peers.get(id)?.pending.size??0}))});
+ const m=/^\/([a-zA-Z0-9_-]{1,80})\/api\/webhook\/([a-zA-Z0-9_-]{16,128})$/.exec(u.pathname);
+ if(!m)return send(res,404,{error:'Not found'});
+ if(!['GET','POST','PUT'].includes(req.method||''))return send(res,405,{error:'Method not allowed'});
+ const peer=peers.get(m[1]); if(!peer||peer.ws.readyState!==WebSocket.OPEN)return send(res,503,{error:'Tunnel offline'});
+ if(peer.pending.size>=32)return send(res,429,{error:'Busy'});
+ if(Number(req.headers['content-length']||0)>MAX)return send(res,413,{error:'Body too large'});
+ let body:Buffer;try{body=await read(req)}catch{return send(res,413,{error:'Body too large'})}
+ if(peer.pending.size>=32)return send(res,429,{error:'Busy'});
+ requests++;
+ const id=randomBytes(16).toString('hex');
+ try{
+ const reply=await new Promise<Reply>((resolve,reject)=>{
+ const timer=setTimeout(()=>{peer.pending.delete(id);reject(Error('Timeout'))},15000);
+ peer.pending.set(id,{resolve,reject,timer});
+ peer.ws.send(JSON.stringify({id,hook:m[2],method:req.method,body:body.toString('base64'),content_type:req.headers['content-type']||'application/octet-stream',query:u.search.slice(1)}),err=>{if(err){clearTimeout(timer);peer.pending.delete(id);reject(err)}});
+ });
+ const data=Buffer.from(reply.body,'base64');
+ if(!Number.isInteger(reply.status)||reply.status<200||reply.status>599||data.length>MAX)throw Error('Invalid response');
+ const ct=reply.content_type||'application/octet-stream';
+ res.writeHead(reply.status,{'Content-Type':ct,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(data);
+ }catch{errors++;if(!res.headersSent)send(res,502,{error:'Tunnel request failed'});else res.destroy()}
+ }catch{if(!res.headersSent)send(res,400,{error:'Invalid request'});else res.destroy()}
+});
+const wss=new WebSocketServer({noServer:true,maxPayload:MAX*4});
+server.on('upgrade',(req,socket,head)=>{
+ const m=/^\/v1\/connect\/([a-zA-Z0-9_-]{1,80})$/.exec(req.url||'');
+ const id=m?.[1]||'',token=credentials.get(id);
+ if(!token||!equal(req.headers.authorization||'','Bearer '+token)){rejected++;socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');return}
+ if(peers.has(id)){socket.end('HTTP/1.1 409 Conflict\r\nConnection: close\r\n\r\n');return}
+ wss.handleUpgrade(req,socket,head,ws=>{
+ const peer:Peer={ws,pending:new Map(),since:Date.now(),alive:true};peers.set(id,peer);
+ ws.on('pong',()=>{peer.alive=true});
+ ws.on('error',()=>ws.terminate());
+ ws.on('message',data=>{try{const obj=JSON.parse(data.toString());const p=peer.pending.get(obj.id);if(!p)return;clearTimeout(p.timer);peer.pending.delete(obj.id);p.resolve(obj)}catch{}});
+ ws.on('close',()=>{if(peers.get(id)===peer)peers.delete(id);for(const p of peer.pending.values()){clearTimeout(p.timer);p.reject(Error('Disconnected'))}peer.pending.clear()});
+ });
+});
+const heartbeat=setInterval(()=>{for(const p of peers.values()){if(!p.alive){p.ws.terminate();continue}p.alive=false;p.ws.ping()}},20000);heartbeat.unref();
+server.listen(Number(process.env.PORT||9000),'0.0.0.0',()=>console.log('Relay listening'));

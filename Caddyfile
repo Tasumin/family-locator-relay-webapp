@@ -1,3 +1,9 @@
 :8080 {
-    reverse_proxy relay:9000
+    @admin path /admin /admin/*
+    handle @admin {
+        reverse_proxy relay:9000
+    }
+    handle {
+        reverse_proxy relay:9000
+    }
 }
