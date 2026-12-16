@@ -8,3 +8,7 @@ __pycache__/
 .venv/
 
 compose.vps.local.yaml
+
+server/node_modules/
+server/dist/
+.relay-runtime.tmp

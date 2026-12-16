@@ -1,0 +1,19 @@
+[Unit]
+Description=Family Locator Relay
+After=network.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+WorkingDirectory=/opt/family-relay
+EnvironmentFile=/etc/family-relay/runtime.env
+ExecStart=@NODE@ /opt/family-relay/dist/index.js
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

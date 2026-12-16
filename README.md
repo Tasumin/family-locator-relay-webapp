@@ -37,9 +37,9 @@ With Node 22 installed, cd server, npm install, npm test. Tests use a simulated 
 
 Static installation credentials in environment, in-memory status, no SQLite or registration UI yet. Dashboard uses native HTML/JS rather than React to minimize local dependencies. HTTP/WS only; no production deployment. Add TLS, authenticated administration, registration and rotation, abuse/rate limits, replay protection, dependency lockfile and security testing before exposing any route publicly. No location persistence or payload logging by design. Existing Python setup helper and agent remain. The original Python relay is available in Git history.
 
-## VPS install and updates (private mode)
+## VPS install and updates (native Linux, no Docker)
 
-Authenticate Git on the VPS for this private repo, then run:
+Requires systemd, Git, curl, system-wide Node.js 22+ and npm, and root or sudo. Authenticate Git if necessary.
 
 ```bash
 git clone https://github.com/Tasumin/family-locator-relay-webapp.git
@@ -47,7 +47,7 @@ cd family-locator-relay-webapp
 bash deploy.sh
 ```
 
-Subsequent updates: `~/.local/bin/frdeploy` (or `frdeploy` when ~/.local/bin is on PATH). It pulls main fast-forward only, runs the updated deployment script, rebuilds the relay, starts Compose and checks health. Existing `.env` and `.env.vps` are retained. Change RELAY_PORT in `.env.vps` if needed. Default 18080. Existing system Caddy is untouched; dedicated Caddy binds to loopback. No agent on VPS. No automatic rollback; failed health check exits nonzero. Access dashboard through `ssh -N -L 18080:127.0.0.1:18080 USER@VPS_IP`. Do not expose the unauthenticated dashboard publicly.
+For an old checkout run git pull --ff-only before bash deploy.sh. Future updates: ~/.local/bin/frdeploy (or frdeploy on PATH). The script builds and runs tests, installs the runtime in /opt/family-relay, preserves .env and .env.vps, and enables family-relay.service with an unprivileged dynamic user. It binds only to 127.0.0.1:18080 by default. No Docker or Python required on the VPS. Docker files remain optional for Windows development. Existing Caddy is not changed. Use sudo systemctl status family-relay and sudo journalctl -u family-relay -f. SSH forward port 18080 for private dashboard access. No automatic rollback. If migrating from an already running Docker deployment, stop only the old family-relay-vps project first to release the port. Do not expose the public Caddy example until production security checks pass.
 
 ## Planned public endpoint
 

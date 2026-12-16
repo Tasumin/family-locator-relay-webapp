@@ -60,4 +60,4 @@ server.on('upgrade',(req,socket,head)=>{
  });
 });
 const heartbeat=setInterval(()=>{for(const p of peers.values()){if(!p.alive){p.ws.terminate();continue}p.alive=false;p.ws.ping()}},20000);heartbeat.unref();
-server.listen(Number(process.env.PORT||9000),'0.0.0.0',()=>console.log('Relay listening'));
+server.listen(Number(process.env.PORT||9000),process.env.HOST||'0.0.0.0',()=>console.log('Relay listening'));
