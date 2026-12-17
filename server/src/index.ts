@@ -16,7 +16,8 @@ for(const [hook,owner] of Object.entries(rawRoutes)){
 const statePath=process.env.RELAY_STATE_FILE;
 type Household={id:string;name:string;email:string;salt:string;password:string;installation:string|null;created?:number;lastConnection?:number};
 type SetupIdentity={installation:string;proof:string};
-type Managed={identities?:Record<string,SetupIdentity>;tokens:Record<string,string>;routes:Record<string,string>;households?:Record<string,Household>;invites?:Record<string,number>;pairings?:Record<string,{household:string;expires:number}>};
+type PhoneActivity={lastReport:number|null;lastDelivery:number|null;platform:string|null};
+type Managed={phones?:Record<string,PhoneActivity>;identities?:Record<string,SetupIdentity>;tokens:Record<string,string>;routes:Record<string,string>;households?:Record<string,Household>;invites?:Record<string,number>;pairings?:Record<string,{household:string;expires:number}>};
 let managed:Managed={tokens:{},routes:{}};
 const digest=(token:string)=>createHash('sha256').update(token).digest('hex');
 if(statePath&&existsSync(statePath)){
@@ -76,6 +77,26 @@ const activity:EventLog[]=[];
 const stats=new Map<string,{received:number;delivered:number;failed:number;last:number;last_success:number|null}>();
 const hookStats=new Map<string,{received:number;delivered:number;failed:number;last:number;last_success:number|null}>();
 const totals={received:0,delivered:0,failed:0};
+const phoneActivity=new Map<string,PhoneActivity>(Object.entries(managed.phones||{}).filter(([key])=>[...routes.keys()].some(h=>digest(h)===key&&/^[a-f0-9]{48}$/.test(h))));
+let phonesDirty=false;
+function flushPhones(){
+ if(!statePath||!phonesDirty)return;
+ try{persist({...managed,phones:Object.fromEntries(phoneActivity)});phonesDirty=false}
+ catch{log({event:'phone_activity_persist_failed',level:'error'})}
+}
+const phoneFlush=setInterval(flushPhones,60000);phoneFlush.unref();
+function recordPhone(hook:string,status:number,agent:string,delivered:boolean){
+ if(!/^[a-f0-9]{48}$/.test(hook)||!routes.has(hook))return;
+ const key=digest(hook),previous=phoneActivity.get(key)||{lastReport:null,lastDelivery:null,platform:null};
+ const platform=/iPhone|iPad|iOS|OwnTracks\/[^ ]+ CFNetwork/i.test(agent)?'iOS':/Android/i.test(agent)?'Android':null;
+ phoneActivity.set(key,{lastReport:Date.now(),lastDelivery:delivered&&status>=200&&status<300?Date.now():previous.lastDelivery,platform:platform||previous.platform});phonesDirty=true;
+}
+function phoneSummary(hook:string,installation:string){
+ const activity=phoneActivity.get(digest(hook));
+ const age=activity?.lastDelivery?Date.now()-activity.lastDelivery:null;
+ const status=age===null?(activity?.lastReport?'not_delivered':'awaiting_report'):age<=15*60000?'recent':age<=86400000?'idle':'stale';
+ return {id:mask(hook),installation,household:Object.values(managed.households||{}).find(h=>h.installation===installation)?.name||null,platform:activity?.platform||null,last_report:activity?.lastReport||null,last_delivery:activity?.lastDelivery||null,status,tunnel_connected:peers.has(installation),traffic:hookStats.get(hook)||null};
+}
 const mask=(hook:string)=>digest(hook).slice(0,12);
 function log(event:Omit<EventLog,'time'>){
  const item={time:Date.now(),...event};activity.push(item);if(activity.length>1000)activity.shift();
@@ -93,13 +114,16 @@ function payloadKind(body:Buffer){
  return kinds.size===1?String([...kinds][0]):'mixed JSON';
  }catch{return 'non-JSON'}
 }
-function webhookLog(res:ServerResponse,hook:string,installation:string|undefined,method:string){
+function webhookLog(res:ServerResponse,hook:string,installation:string|undefined,method:string,agent:string){
  const begin=Date.now();let bytes:number|undefined,payload:string|undefined;
  let detail:string|undefined;
  const finish=(status:number)=>{
   totals.received++;if(status>=200&&status<300)totals.delivered++;else totals.failed++;
   if(installation&&credentials.has(installation))count(stats,installation,status);
-  if(routes.has(hook)&&routes.get(hook)===installation)count(hookStats,hook,status);
+  if(routes.has(hook)&&routes.get(hook)===installation){
+   count(hookStats,hook,status);
+   if(['POST','PUT'].includes(method)&&['encrypted','location','transition','status'].includes(payload||''))recordPhone(hook,status,agent,detail==='Home Assistant HTTP response');
+  }
   log({event:'webhook',level:status>=500?'error':status>=400?'warn':'info',installation:installation&&credentials.has(installation)?installation:undefined,hook:mask(hook),method,status,bytes,payload,duration_ms:Date.now()-begin,detail});
  };
  let done=false;res.once('finish',()=>{if(!done){done=true;finish(res.statusCode)}});res.once('close',()=>{if(!done){done=true;detail='Client disconnected';finish(499)}});
@@ -265,13 +289,15 @@ const server=http.createServer(async(req,res)=>{
   for(const [key,v] of sessions)if(v.household===id)sessions.delete(key);
   if(installation){
    credentials.delete(installation);stats.delete(installation);
-   for(const [hook,owner] of routes)if(owner===installation){routes.delete(hook);hookStats.delete(hook);windows.delete('hook:'+hook)}
+   for(const [hook,owner] of routes)if(owner===installation){routes.delete(hook);hookStats.delete(hook);phoneActivity.delete(digest(hook));phonesDirty=true;windows.delete('hook:'+hook)}
    const peer=peers.get(installation);if(peer){peers.delete(installation);peer.ws.terminate()}
   }
+  flushPhones();
   log({event:'household_deleted',level:'warn',installation:installation||undefined,detail:'Administrator removed household and account'});
   return send(res,200,{removed:id});
  }
  if(u.pathname==='/admin/api/status'&&req.method==='GET')return send(res,200,{uptime:Math.floor((Date.now()-started)/1000),requests,errors,rejected,totals,installations:[...credentials.keys()].map(id=>({id,connected:peers.has(id),since:peers.get(id)?.since??null,pending:peers.get(id)?.pending.size??0,hooks:[...routes.values()].filter(v=>v===id).length,traffic:stats.get(id)??null}))});
+ if(u.pathname==='/admin/api/phones'&&req.method==='GET')return send(res,200,{phones:[...routes].filter(([hook])=>/^[a-f0-9]{48}$/.test(hook)).map(([hook,installation])=>phoneSummary(hook,installation))});
  if(u.pathname==='/admin/api/logs'&&req.method==='GET')return send(res,200,{capacity:1000,events:activity.slice().reverse()});
  if(u.pathname==='/admin/api/webhooks'&&req.method==='GET')return send(res,200,{webhooks:[...routes].map(([hook,installation])=>({hook:mask(hook),installation,type:hook.startsWith('fljoin_')?'Invitation':'Location',connected:peers.has(installation),traffic:hookStats.get(hook)??null}))});
  if(u.pathname==='/admin/api/installations'&&req.method==='POST'){
@@ -287,7 +313,7 @@ const server=http.createServer(async(req,res)=>{
  const hook=native?.[1]||legacy?.[2]||'';
  const owner=routes.get(hook);
  const installation=native?owner:legacy?.[1];
- const trace=(native||legacy)?webhookLog(res,hook,installation, ['GET','HEAD','POST','PUT','PATCH','DELETE','OPTIONS'].includes(req.method||'')?req.method!:'OTHER'):undefined;
+ const trace=(native||legacy)?webhookLog(res,hook,installation, ['GET','HEAD','POST','PUT','PATCH','DELETE','OPTIONS'].includes(req.method||'')?req.method!:'OTHER',req.headers['user-agent']||''):undefined;
  if(!installation||!credentials.has(installation)||(native&&!owner)||(legacy&&owner&&owner!==installation)){trace?.reason('Unknown or mismatched webhook');return send(res,404,{error:'Not found'})}
  if(native&&!permit('hook:'+hook,120)){trace?.reason('Rate limited');return send(res,429,{error:'Rate limit'})}
  const invite=native&&/^fljoin_[A-Za-z0-9_-]{24}$/.test(hook);
@@ -339,7 +365,7 @@ server.on('upgrade',(req,socket,head)=>{
   const old=Object.keys(managed.routes).filter(h=>managed.routes[h]===id);
   if(old.length!==hooks.length||hooks.some(h=>managed.routes[h]!==id)){
    const next={...managed.routes};for(const h of old)delete next[h];for(const h of hooks)next[h]=id;
-   persist({tokens:managed.tokens,routes:next});for(const h of old){routes.delete(h);windows.delete('hook:'+h);if(!hooks.includes(h))hookStats.delete(h)}for(const h of hooks)routes.set(h,id);
+   persist({tokens:managed.tokens,routes:next});for(const h of old){routes.delete(h);windows.delete('hook:'+h);if(!hooks.includes(h)){hookStats.delete(h);phoneActivity.delete(digest(h));phonesDirty=true}}for(const h of hooks)routes.set(h,id);flushPhones();
   }
   log({event:'webhooks_synchronized',level:'info',installation:id,detail:String(hooks.length)+' registered webhooks'});ws.send(JSON.stringify({type:'sync_ack',ok:true,count:hooks.length}));return;
  }

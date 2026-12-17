@@ -35,6 +35,10 @@ test('relay auth, isolation and round trip',async()=>{
  assert.ok(logs.events.some(e=>e.status===503&&e.detail==='Tunnel offline'));
  assert.ok(logs.events.some(e=>e.event==='authentication_rejected'));
  assert.ok(!JSON.stringify(logs).includes(hook));assert.ok(!JSON.stringify(logs).includes(token));
+ const report=await fetch(base+'/api/webhook/'+hook,{method:'POST',headers:{'User-Agent':'OwnTracks Android'},body:JSON.stringify({_type:'encrypted',data:'test'})});
+ assert.equal(report.status,200);
+ const phones=await (await fetch(base+'/relay/admin/api/phones')).json();
+ assert.equal(phones.phones.length,1);assert.equal(phones.phones[0].platform,'Android');assert.equal(phones.phones[0].status,'recent');assert.ok(phones.phones[0].last_delivery);assert.ok(!JSON.stringify(phones).includes(hook));
  const hooks=await (await fetch(base+'/relay/admin/api/webhooks')).json();
  assert.equal(hooks.webhooks.length,2);assert.ok(hooks.webhooks.every(h=>h.hook.length===12));
  const status=await (await fetch(base+'/relay/admin/api/status')).json();assert.ok(status.totals.received>=9);assert.ok(status.totals.delivered>=4);
