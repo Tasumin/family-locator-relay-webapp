@@ -10,7 +10,12 @@ const bytes=Buffer.from(await response.arrayBuffer());
 const hash=createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex');
 if(hash!==expected)throw Error('Dashboard asset hash mismatch');
 mkdirSync(new URL('../public/card/',import.meta.url),{recursive:true});
-writeFileSync(new URL('../public/card/family-locator.js',import.meta.url),bytes);
+const source=bytes.toString('utf8');
+const original="const WEB_PORTAL = location.pathname === '/relay/account';";
+const root="const ASSET_ROOT = WEB_PORTAL ? '/relay/account/assets' : '/family_locator_static';";
+if(!source.includes(original)||!source.includes(root))throw Error('Unexpected shared dashboard asset paths');
+const browser=source.replace(original,"const WEB_PORTAL = ['/relay/account','/account'].includes(location.pathname);").replace(root,"const ASSET_ROOT = WEB_PORTAL ? location.pathname + '/assets' : '/family_locator_static';");
+writeFileSync(new URL('../public/card/family-locator.js',import.meta.url),browser);
 const icons=Object.fromEntries(Object.entries(mdi).filter(([k,v])=>k.startsWith('mdi')&&typeof v==='string'));
 const implementation=`(() => {
 const paths=${JSON.stringify(icons)};

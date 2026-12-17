@@ -65,9 +65,10 @@ function householdSession(req:IncomingMessage){
  if(!session||session.expires<Date.now())return null;
  const household=managed.households?.[session.household];return household?{household,key:digest(key)}:null;
 }
-function sessionCookie(res:ServerResponse,household:string){
+function accountPath(req:IncomingMessage){return req.headers.host==='clanradar.net'?'/account':'/relay/account';}
+function sessionCookie(req:IncomingMessage,res:ServerResponse,household:string){
  const token=randomSecret();sessions.set(digest(token),{household,expires:Date.now()+12*3600000});
- res.setHeader('Set-Cookie','__Secure-fl_session='+token+'; Path=/relay/account; Secure; HttpOnly; SameSite=Strict; Max-Age=43200');
+ res.setHeader('Set-Cookie','__Secure-fl_session='+token+'; Path='+accountPath(req)+'; Secure; HttpOnly; SameSite=Strict; Max-Age=43200');
 }
 const cleanup=setInterval(()=>{for(const [k,v] of sessions)if(v.expires<Date.now())sessions.delete(k)},60000);cleanup.unref();
 const windows=new Map<string,{start:number,count:number}>();
@@ -175,7 +176,7 @@ const server=http.createServer(async(req,res)=>{
   try{const data=readFileSync(new URL(asset.path,import.meta.url));res.writeHead(200,{'Content-Type':asset.type,'Cache-Control':'no-cache','X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin'});return res.end(data)}catch{return send(res,503,{error:'Dashboard assets unavailable'})}
  }
  if(u.pathname==='/account'&&req.method==='GET'){
-  res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://server.arcgisonline.com https://tiles.openfreemap.org; img-src 'self' data: blob: https://server.arcgisonline.com https://tiles.openfreemap.org; worker-src blob:; child-src blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"});return res.end(accountPage);
+  res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://server.arcgisonline.com https://tiles.openfreemap.org; img-src 'self' data: blob: https://server.arcgisonline.com https://tiles.openfreemap.org; worker-src blob:; child-src blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"});return res.end(req.headers.host==='clanradar.net'?accountPage.toString('utf8').replaceAll('/relay/account','/account'):accountPage);
  }
  if(u.pathname==='/admin/api/account-invites'&&req.method==='POST'){
   if(!statePath)return send(res,503,{error:'Enrollment disabled'});
@@ -183,7 +184,7 @@ const server=http.createServer(async(req,res)=>{
   const invites=Object.fromEntries(Object.entries(managed.invites||{}).filter(([,v])=>v>Date.now()));
   if(Object.keys(invites).length>=100)return send(res,409,{error:'Invite limit'});
   const code=randomSecret();invites[digest(code)]=Date.now()+86400000;persist({...managed,invites});
-  return send(res,201,{invite_code:code,registration_url:portalOrigin+'/relay/account',expires_in:86400});
+  return send(res,201,{invite_code:code,registration_url:req.headers.host==='clanradar.net'?'https://clanradar.net/account':portalOrigin+'/relay/account',expires_in:86400});
  }
  if(u.pathname.startsWith('/account/api/')){
   if(!statePath)return send(res,503,{error:'Enrollment disabled'});
@@ -272,17 +273,17 @@ const server=http.createServer(async(req,res)=>{
     if(Object.keys(managed.households||{}).length>=1000||Object.values(managed.households||{}).some(h=>h.email===email))return send(res,409,{error:'Registration unavailable'});
     const id='home-'+randomBytes(12).toString('hex'),household:Household={id,name,email,salt,password:hash,installation:null,created:Date.now()};
     const invites={...managed.invites};delete invites[digest(invite)];
-    persist({...managed,invites,households:{...managed.households,[id]:household}});sessionCookie(res,id);
+    persist({...managed,invites,households:{...managed.households,[id]:household}});sessionCookie(req,res,id);
     log({event:'household_created',level:'info'});return send(res,201,accountPublic(household));
    }
    const household=Object.values(managed.households||{}).find(h=>h.email===email);
    const hash=await hashPassword(password,household?.salt||'0'.repeat(32));
    if(!household||!equal(hash,household.password))return send(res,401,{error:'Invalid email or password'});
    const old=householdSession(req);if(old)sessions.delete(old.key);
-   sessionCookie(res,household.id);return send(res,200,accountPublic(household));
+   sessionCookie(req,res,household.id);return send(res,200,accountPublic(household));
   }
   const auth=householdSession(req);if(!auth)return send(res,401,{error:'Sign in required'});
-  if(action==='logout'){sessions.delete(auth.key);res.setHeader('Set-Cookie','__Secure-fl_session=; Path=/relay/account; Secure; HttpOnly; SameSite=Strict; Max-Age=0');return send(res,200,{ok:true})}
+  if(action==='logout'){sessions.delete(auth.key);res.setHeader('Set-Cookie','__Secure-fl_session=; Path='+accountPath(req)+'; Secure; HttpOnly; SameSite=Strict; Max-Age=0');return send(res,200,{ok:true})}
   if(action==='pair'){
    if(auth.household.installation)return send(res,409,{error:'Home Assistant is already paired; contact the administrator to reset'});
    const pairings=Object.fromEntries(Object.entries(managed.pairings||{}).filter(([,v])=>v.expires>Date.now()&&v.household!==auth.household.id));

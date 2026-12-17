@@ -28,7 +28,7 @@
   if(!kind)throw Error('This action is available in Home Assistant');
   const version=generation,query=new URLSearchParams({member:msg.member});
   for(const k of kind==='track'?['start','end']:['weeks'])if(msg[k]!=null)query.set(k,String(msg[k]));
-  const r=await fetch('/relay/account/api/'+kind+'?'+query,{cache:'no-store',headers:{'X-FL-Action':'1'}});
+  const r=await fetch((location.pathname.startsWith('/relay/')?'/relay/account/api/':'/account/api/')+kind+'?'+query,{cache:'no-store',headers:{'X-FL-Action':'1'}});
   const data=await r.json();
   if(version!==generation||!snapshot?.history||!snapshot.members.some(m=>m.id===msg.member))throw Error('Access changed');
   if(!r.ok)throw Error(data.error||'Request failed');

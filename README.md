@@ -235,3 +235,6 @@ Signed-in desktop view fills the available browser width and provides a definite
 
 ### 0.10.2 – Dual-domain hosting
 After DNS points clanradar.net and www.clanradar.net to the VPS, run frdeploy, then sudo bash deploy/configure-caddy.sh --enable-relay from the checkout. The managed ClanRadar site is separate from TrailVyu; apex redirects to /relay/account, www redirects to apex, and the same protected admin, account, webhook and connection endpoints are available. Existing TrailVyu routes remain unchanged. Account cookies are host-only, so sign in again on the new domain. Browser mutations accept the canonical origin of either domain. Existing phone URLs and HA connections are unchanged. No HA update needed. Caddy validates configuration and backs up before reload. Do not run before DNS is ready.
+
+### 0.10.3 – Clean ClanRadar URLs
+ClanRadar uses /account and /admin (including their APIs and assets); the root redirects to /account. Old ClanRadar portal paths redirect to the clean paths. Existing TrailVyu routes and device connection endpoints remain unchanged. Session cookies use the appropriate host-only account path, so sign in again. Run frdeploy and sudo bash deploy/configure-caddy.sh --enable-relay. No HA update needed. The verified shared card is adapted at build time for either portal path.
