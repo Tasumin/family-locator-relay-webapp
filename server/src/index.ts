@@ -3,6 +3,10 @@ import {randomBytes,timingSafeEqual,createHash,scrypt} from 'node:crypto';
 import {readFileSync,writeFileSync,renameSync,existsSync} from 'node:fs';
 import {WebSocketServer,WebSocket} from 'ws';
 const MAX=65536;
+// Location uploads can arrive in bursts after mobile connectivity returns.
+const phoneLimitText=process.env.RELAY_PHONE_RATE_LIMIT??'1200';
+const phoneRateLimit=Number(phoneLimitText);
+if(!/^[0-9]+$/.test(phoneLimitText)||!Number.isSafeInteger(phoneRateLimit)||phoneRateLimit<1||phoneRateLimit>12000)throw Error('Invalid RELAY_PHONE_RATE_LIMIT (expected 1-12000)');
 const raw=JSON.parse(process.env.INSTALLATIONS||'{}') as Record<string,string>;
 const credentials=new Map(Object.entries(raw));
 for(const [id,token] of credentials) if(!/^[a-zA-Z0-9_-]{1,80}$/.test(id)||typeof token!=='string'||token.length<32) throw Error('Invalid installation configuration');
@@ -405,8 +409,13 @@ const server=http.createServer(async(req,res)=>{
  const installation=native?owner:legacy?.[1];
  const trace=(native||legacy)?webhookLog(res,hook,installation, ['GET','HEAD','POST','PUT','PATCH','DELETE','OPTIONS'].includes(req.method||'')?req.method!:'OTHER',req.headers['user-agent']||''):undefined;
  if(!installation||!credentials.has(installation)||(native&&!owner)||(legacy&&owner&&owner!==installation)){trace?.reason('Unknown or mismatched webhook');return send(res,404,{error:'Not found'})}
- if(native&&!permit('hook:'+hook,120)){trace?.reason('Rate limited');return send(res,429,{error:'Rate limit'})}
  const invite=native&&/^fljoin_[A-Za-z0-9_-]{24}$/.test(hook);
+ const rateKey='hook:'+hook;
+ if(native&&!permit(rateKey,invite?120:phoneRateLimit)){
+  const reset=windows.get(rateKey)!.start+60000;
+  res.setHeader('Retry-After',String(Math.max(1,Math.ceil((reset-Date.now())/1000))));
+  trace?.reason('Rate limited');return send(res,429,{error:'Rate limit'})
+ }
  if(!(invite?['GET','HEAD']:native?['POST','PUT']:['GET','POST','PUT']).includes(req.method||'')){trace?.reason('Method not allowed');return send(res,405,{error:'Method not allowed'})}
  const peer=peers.get(installation); if(!peer||peer.ws.readyState!==WebSocket.OPEN){trace?.reason('Tunnel offline');return send(res,503,{error:'Tunnel offline'})}
  if(peer.pending.size>=32){trace?.reason('Tunnel busy');return send(res,429,{error:'Busy'})}
