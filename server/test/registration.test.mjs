@@ -1,4 +1,5 @@
 import {test} from 'node:test';
+import {request} from 'node:http';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
@@ -6,6 +7,20 @@ import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import WebSocket from 'ws';
+
+// Use node:http for virtual-host tests: fetch may normalize Host to the loopback URL.
+function virtualFetch(url,{method='GET',headers={},body}={}){
+ return new Promise((resolve,reject)=>{
+  const req=request(url,{method,headers},res=>{
+   const chunks=[];res.on('data',chunk=>chunks.push(chunk));res.on('error',reject);
+   res.on('end',()=>{const payload=Buffer.concat(chunks).toString('utf8');resolve({
+    status:res.statusCode,headers:{get:name=>{const value=res.headers[name.toLowerCase()];return Array.isArray(value)?value[0]:value}},
+    text:async()=>payload,json:async()=>JSON.parse(payload)
+   })});
+  });
+  req.on('error',reject);req.setTimeout(5000,()=>req.destroy(Error('Virtual host request timeout')));req.end(body);
+ });
+}
 
 test('direct HA registration is retry safe and does not duplicate accounts',async()=>{
  const dir=mkdtempSync(join(tmpdir(),'fl-register-')),state=join(dir,'state.json'),base='http://127.0.0.1:19093';
@@ -39,13 +54,13 @@ test('direct HA registration is retry safe and does not duplicate accounts',asyn
   assert.equal(cardResponse.status,200);const card=await cardResponse.json();assert.equal(card.history,false);assert.ok(!JSON.stringify(card).includes('hidden'));
   assert.equal((await fetch(base+'/relay/account/api/track?member=a&start=0',{headers:{Cookie:cookie,'X-FL-Action':'1'}})).status,403);
   const clanHeaders={Host:'clanradar.net',Origin:'https://clanradar.net','X-FL-Action':'1','Content-Type':'application/json'};
-  const clanLogin=await fetch(base+'/account/api/login',{method:'POST',headers:clanHeaders,body:JSON.stringify({email:input.email,password:input.password})});
+  const clanLogin=await virtualFetch(base+'/account/api/login',{method:'POST',headers:clanHeaders,body:JSON.stringify({email:input.email,password:input.password})});
   assert.equal(clanLogin.status,200);assert.match(clanLogin.headers.get('set-cookie'),/Path=\/account;/);
   const clanCookie=clanLogin.headers.get('set-cookie').split(';')[0];
-  const clanMe=await fetch(base+'/account/api/me',{headers:{Host:'clanradar.net',Cookie:clanCookie}});assert.equal(clanMe.status,200);
-  const clanPage=await (await fetch(base+'/account',{headers:{Host:'clanradar.net'}})).text();assert.ok(clanPage.includes('/account/assets/'));assert.ok(!clanPage.includes('/relay/account'));
-  const cross=await fetch(base+'/account/api/logout',{method:'POST',headers:{...clanHeaders,Origin:'https://trailvyu.com',Cookie:clanCookie},body:'{}'});assert.equal(cross.status,403);
-  const clanLogout=await fetch(base+'/account/api/logout',{method:'POST',headers:{...clanHeaders,Cookie:clanCookie},body:'{}'});assert.equal(clanLogout.status,200);assert.match(clanLogout.headers.get('set-cookie'),/Path=\/account;/);
+  const clanMe=await virtualFetch(base+'/account/api/me',{headers:{Host:'clanradar.net',Cookie:clanCookie}});assert.equal(clanMe.status,200);
+  const clanPage=await (await virtualFetch(base+'/account',{headers:{Host:'clanradar.net'}})).text();assert.ok(clanPage.includes('/account/assets/'));assert.ok(!clanPage.includes('/relay/account'));
+  const cross=await virtualFetch(base+'/account/api/logout',{method:'POST',headers:{...clanHeaders,Origin:'https://trailvyu.com',Cookie:clanCookie},body:'{}'});assert.equal(cross.status,403);
+  const clanLogout=await virtualFetch(base+'/account/api/logout',{method:'POST',headers:{...clanHeaders,Cookie:clanCookie},body:'{}'});assert.equal(clanLogout.status,200);assert.match(clanLogout.headers.get('set-cookie'),/Path=\/account;/);
   const close=once(ws,'close');
   try{
    const del=force=>fetch(base+'/relay/admin/api/households/'+h.id,{method:'DELETE',headers:{Origin:'https://trailvyu.com','X-Relay-Admin':'delete-household','Content-Type':'application/json'},body:JSON.stringify({confirm:h.id,force})});
