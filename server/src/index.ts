@@ -14,7 +14,7 @@ for(const [hook,owner] of Object.entries(rawRoutes)){
  routes.set(hook,owner);
 }
 const statePath=process.env.RELAY_STATE_FILE;
-type Household={id:string;name:string;email:string;salt:string;password:string;installation:string|null};
+type Household={id:string;name:string;email:string;salt:string;password:string;installation:string|null;created?:number;lastConnection?:number};
 type SetupIdentity={installation:string;proof:string};
 type Managed={identities?:Record<string,SetupIdentity>;tokens:Record<string,string>;routes:Record<string,string>;households?:Record<string,Household>;invites?:Record<string,number>;pairings?:Record<string,{household:string;expires:number}>};
 let managed:Managed={tokens:{},routes:{}};
@@ -36,6 +36,11 @@ function persist(next:Managed){
  writeFileSync(statePath+'.tmp',JSON.stringify(next),{mode:0o600});
  renameSync(statePath+'.tmp',statePath);managed=next;
 }
+// Legacy households have no reliable historical connection timestamps. Start their observation window at migration.
+if(statePath&&Object.values(managed.households||{}).some(h=>!h.created)){
+ const households=Object.fromEntries(Object.entries(managed.households||{}).map(([id,h])=>[id,{...h,created:h.created||Date.now()}]));
+ persist({...managed,households});
+}
 const sessions=new Map<string,{household:string;expires:number}>();
 const portalOrigin='https://trailvyu.com';
 const accountPage=readFileSync(new URL('../public/account.html',import.meta.url));
@@ -54,6 +59,7 @@ function sessionCookie(res:ServerResponse,household:string){
 }
 const cleanup=setInterval(()=>{for(const [k,v] of sessions)if(v.expires<Date.now())sessions.delete(k)},60000);cleanup.unref();
 const windows=new Map<string,{start:number,count:number}>();
+const windowCleanup=setInterval(()=>{for(const [k,v] of windows)if(Date.now()-v.start>=60000)windows.delete(k)},60000);windowCleanup.unref();
 function permit(key:string,limit:number){
  const now=Date.now(),prev=windows.get(key);
  if(!prev||now-prev.start>=60000){windows.set(key,{start:now,count:1});return true}
@@ -110,6 +116,18 @@ async function accountJSON(req:IncomingMessage){
 }
 function portalMutation(req:IncomingMessage){return req.headers.origin===portalOrigin&&req.headers['x-fl-action']==='1'&&String(req.headers['content-type']||'').startsWith('application/json')}
 function accountPublic(h:Household){return {id:h.id,name:h.name,email:h.email,installation:h.installation,connected:!!h.installation&&peers.has(h.installation)}}
+const DAY=86400000;
+function householdAdmin(h:Household){
+ const connected=!!h.installation&&peers.has(h.installation);
+ const inactiveDays=connected?0:Math.max(0,(Date.now()-(h.lastConnection||h.created||Date.now()))/DAY);
+ return {...accountPublic(h),created:h.created||null,last_connection:h.lastConnection||null,inactive_days:Math.floor(inactiveDays),status:connected?'connected':inactiveDays>=30?'removal_candidate':inactiveDays>15?'inactive':'offline'};
+}
+function recordConnection(id:string,force=false){
+ const h=Object.values(managed.households||{}).find(h=>h.installation===id);
+ if(!h||!statePath||(!force&&Date.now()-(h.lastConnection||0)<3600000))return;
+ try{persist({...managed,households:{...managed.households,[h.id]:{...h,lastConnection:Date.now()}}})}
+ catch{log({event:'connection_persist_failed',level:'error',installation:id})}
+}
 const server=http.createServer(async(req,res)=>{
  try{
  const u=new URL(req.url||'/','http://localhost');
@@ -140,11 +158,11 @@ const server=http.createServer(async(req,res)=>{
    if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.length>254||password.length<12||password.length>128)return send(res,400,{error:'Enter a valid email and password of 12–128 characters'});
    if(action==='register'){
     const name=typeof x.name==='string'?x.name.trim():'',invite=typeof x.invite==='string'?x.invite.trim():'';
-    if(!name||name.length>80||!/^[a-f0-9]{64}$/.test(invite)||!(managed.invites?.[digest(invite)]!>Date.now()))return send(res,400,{error:'Invalid or expired household invitation'});
+    if(!name||name.length>80)return send(res,400,{error:'Invalid household name'});
     if(Object.keys(managed.households||{}).length>=1000)return send(res,409,{error:'Account limit'});
     const salt=randomBytes(16).toString('hex'),hash=await hashPassword(password,salt);
-    if(!(managed.invites?.[digest(invite)]!>Date.now())||Object.values(managed.households||{}).some(h=>h.email===email))return send(res,409,{error:'Registration unavailable'});
-    const id='home-'+randomBytes(12).toString('hex'),household:Household={id,name,email,salt,password:hash,installation:null};
+    if(Object.keys(managed.households||{}).length>=1000||Object.values(managed.households||{}).some(h=>h.email===email))return send(res,409,{error:'Registration unavailable'});
+    const id='home-'+randomBytes(12).toString('hex'),household:Household={id,name,email,salt,password:hash,installation:null,created:Date.now()};
     const invites={...managed.invites};delete invites[digest(invite)];
     persist({...managed,invites,households:{...managed.households,[id]:household}});sessionCookie(res,id);
     log({event:'household_created',level:'info'});return send(res,201,accountPublic(household));
@@ -182,14 +200,13 @@ const server=http.createServer(async(req,res)=>{
    send(res,200,{installation_id:identity.installation,tunnel_token:secret});return true;
   }
   if(existing())return;
-  if(!/^[a-f0-9]{64}$/.test(invite)||!(managed.invites?.[digest(invite)]!>Date.now()))return send(res,400,{error:'Invalid or expired invitation'});
   if(Object.keys(managed.households||{}).length>=1000||Object.keys(managed.tokens).length>=1000)return send(res,409,{error:'Account limit'});
   const salt=randomBytes(16).toString('hex'),passwordHash=await hashPassword(password,salt);
   // Recheck after asynchronous hashing so simultaneous retries cannot create duplicates.
   if(existing())return;
-  if(!(managed.invites?.[digest(invite)]!>Date.now())||Object.values(managed.households||{}).some(h=>h.email===email)||Object.keys(managed.households||{}).length>=1000||Object.keys(managed.tokens).length>=1000)return send(res,409,{error:'Registration unavailable'});
+  if(Object.values(managed.households||{}).some(h=>h.email===email)||Object.keys(managed.households||{}).length>=1000||Object.keys(managed.tokens).length>=1000)return send(res,409,{error:'Registration unavailable'});
   const id='home-'+randomBytes(12).toString('hex'),installation='ha-'+randomBytes(12).toString('hex');
-  const household:Household={id,name,email,salt,password:passwordHash,installation};
+  const household:Household={id,name,email,salt,password:passwordHash,installation,created:Date.now()};
   const invites={...managed.invites};delete invites[digest(invite)];
   persist({...managed,invites,households:{...managed.households,[id]:household},tokens:{...managed.tokens,[installation]:proof},identities:{...managed.identities,[uid]:{installation,proof}}});
   credentials.set(installation,proof);log({event:'household_created',level:'info',installation});log({event:'household_paired',level:'info',installation});
@@ -225,6 +242,35 @@ const server=http.createServer(async(req,res)=>{
   return send(res,201,{installation_id:id,tunnel_token:token});
  }
  if(u.pathname==='/admin'&&req.method==='GET'){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'"});return res.end(page)}
+ if(u.pathname==='/admin/api/households'&&req.method==='GET')return send(res,200,{households:Object.values(managed.households||{}).map(householdAdmin)});
+ const removeHousehold=/^\/admin\/api\/households\/(home-[a-f0-9]{24})$/.exec(u.pathname);
+ if(removeHousehold&&req.method==='DELETE'){
+  if(!statePath)return send(res,503,{error:'Managed enrollment disabled'});
+  if(req.headers.origin!==portalOrigin||req.headers['x-relay-admin']!=='delete-household')return send(res,403,{error:'Invalid origin'});
+  const id=removeHousehold[1],h=managed.households?.[id];
+  if(!h)return send(res,404,{error:'Household not found'});
+  const x=await accountJSON(req);
+  if(x.confirm!==id)return send(res,400,{error:'Confirmation required'});
+  // Re-read after awaiting request body, including current connectivity.
+  if(managed.households?.[id]!==h)return send(res,409,{error:'Household changed; refresh and retry'});
+  const installation=h.installation;
+  if(installation&&!Object.hasOwn(managed.tokens,installation))return send(res,409,{error:'Unmanaged installation; manual review required'});
+  if(installation&&peers.has(installation)&&x.force!==true)return send(res,409,{error:'Household is connected; explicit force required'});
+  const households={...managed.households};delete households[id];
+  const tokens={...managed.tokens};if(installation)delete tokens[installation];
+  const nextRoutes=Object.fromEntries(Object.entries(managed.routes).filter(([,owner])=>owner!==installation));
+  const identities=Object.fromEntries(Object.entries(managed.identities||{}).filter(([,v])=>v.installation!==installation));
+  const pairings=Object.fromEntries(Object.entries(managed.pairings||{}).filter(([,v])=>v.household!==id));
+  persist({...managed,households,tokens,routes:nextRoutes,identities,pairings});
+  for(const [key,v] of sessions)if(v.household===id)sessions.delete(key);
+  if(installation){
+   credentials.delete(installation);stats.delete(installation);
+   for(const [hook,owner] of routes)if(owner===installation){routes.delete(hook);hookStats.delete(hook);windows.delete('hook:'+hook)}
+   const peer=peers.get(installation);if(peer){peers.delete(installation);peer.ws.terminate()}
+  }
+  log({event:'household_deleted',level:'warn',installation:installation||undefined,detail:'Administrator removed household and account'});
+  return send(res,200,{removed:id});
+ }
  if(u.pathname==='/admin/api/status'&&req.method==='GET')return send(res,200,{uptime:Math.floor((Date.now()-started)/1000),requests,errors,rejected,totals,installations:[...credentials.keys()].map(id=>({id,connected:peers.has(id),since:peers.get(id)?.since??null,pending:peers.get(id)?.pending.size??0,hooks:[...routes.values()].filter(v=>v===id).length,traffic:stats.get(id)??null}))});
  if(u.pathname==='/admin/api/logs'&&req.method==='GET')return send(res,200,{capacity:1000,events:activity.slice().reverse()});
  if(u.pathname==='/admin/api/webhooks'&&req.method==='GET')return send(res,200,{webhooks:[...routes].map(([hook,installation])=>({hook:mask(hook),installation,type:hook.startsWith('fljoin_')?'Invitation':'Location',connected:peers.has(installation),traffic:hookStats.get(hook)??null}))});
@@ -242,7 +288,7 @@ const server=http.createServer(async(req,res)=>{
  const owner=routes.get(hook);
  const installation=native?owner:legacy?.[1];
  const trace=(native||legacy)?webhookLog(res,hook,installation, ['GET','HEAD','POST','PUT','PATCH','DELETE','OPTIONS'].includes(req.method||'')?req.method!:'OTHER'):undefined;
- if(!installation||(native&&!owner)||(legacy&&owner&&owner!==installation)){trace?.reason('Unknown or mismatched webhook');return send(res,404,{error:'Not found'})}
+ if(!installation||!credentials.has(installation)||(native&&!owner)||(legacy&&owner&&owner!==installation)){trace?.reason('Unknown or mismatched webhook');return send(res,404,{error:'Not found'})}
  if(native&&!permit('hook:'+hook,120)){trace?.reason('Rate limited');return send(res,429,{error:'Rate limit'})}
  const invite=native&&/^fljoin_[A-Za-z0-9_-]{24}$/.test(hook);
  if(!(invite?['GET','HEAD']:native?['POST','PUT']:['GET','POST','PUT']).includes(req.method||'')){trace?.reason('Method not allowed');return send(res,405,{error:'Method not allowed'})}
@@ -281,8 +327,8 @@ server.on('upgrade',(req,socket,head)=>{
  if(!token||!equal(Object.hasOwn(managed.tokens,id)?digest(suppliedToken):suppliedToken,token)||!authorization.startsWith('Bearer ')){rejected++;log({event:'authentication_rejected',level:'warn',installation:credentials.has(id)?id:undefined,detail:'Invalid tunnel credentials'});socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');return}
  if(peers.has(id)){socket.end('HTTP/1.1 409 Conflict\r\nConnection: close\r\n\r\n');return}
  wss.handleUpgrade(req,socket,head,ws=>{
- const peer:Peer={ws,pending:new Map(),since:Date.now(),alive:true};peers.set(id,peer);log({event:'tunnel_connected',level:'info',installation:id});
- ws.on('pong',()=>{peer.alive=true});
+ const peer:Peer={ws,pending:new Map(),since:Date.now(),alive:true};peers.set(id,peer);recordConnection(id,true);log({event:'tunnel_connected',level:'info',installation:id});
+ ws.on('pong',()=>{peer.alive=true;recordConnection(id)});
  ws.on('error',()=>{log({event:'tunnel_error',level:'error',installation:id});ws.terminate()});
  ws.on('message',data=>{try{const obj=JSON.parse(data.toString());
  if(obj.type==='sync_hooks'){
@@ -298,7 +344,7 @@ server.on('upgrade',(req,socket,head)=>{
   log({event:'webhooks_synchronized',level:'info',installation:id,detail:String(hooks.length)+' registered webhooks'});ws.send(JSON.stringify({type:'sync_ack',ok:true,count:hooks.length}));return;
  }
  const p=peer.pending.get(obj.id);if(!p)return;clearTimeout(p.timer);peer.pending.delete(obj.id);p.resolve(obj)}catch{}});
- ws.on('close',()=>{log({event:'tunnel_disconnected',level:'warn',installation:id});if(peers.get(id)===peer)peers.delete(id);for(const p of peer.pending.values()){clearTimeout(p.timer);p.reject(Error('Disconnected'))}peer.pending.clear()});
+ ws.on('close',()=>{recordConnection(id,true);log({event:'tunnel_disconnected',level:'warn',installation:id});if(peers.get(id)===peer)peers.delete(id);for(const p of peer.pending.values()){clearTimeout(p.timer);p.reject(Error('Disconnected'))}peer.pending.clear()});
  });
 });
 const heartbeat=setInterval(()=>{for(const p of peers.values()){if(!p.alive){p.ws.terminate();continue}p.alive=false;p.ws.ping()}},20000);heartbeat.unref();
