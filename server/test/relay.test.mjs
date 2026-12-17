@@ -3,12 +3,22 @@ import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import WebSocket from 'ws';
+function waitForRelay(proc){
+ return new Promise((resolve,reject)=>{
+  let output='';
+  const cleanup=()=>{clearTimeout(timer);proc.stdout.off('data',onData);proc.off('exit',onExit)};
+  const onData=chunk=>{output+=chunk.toString();if(output.includes('Relay listening')){cleanup();resolve()}};
+  const onExit=()=>{cleanup();reject(Error('relay exited before listening'))};
+  const timer=setTimeout(()=>{cleanup();reject(Error('startup timeout'))},5000);
+  proc.stdout.on('data',onData);proc.once('exit',onExit);
+ });
+}
 test('relay auth, isolation and round trip',async()=>{
  const port=19092,token='a'.repeat(64),hook='b'.repeat(48),base='http://127.0.0.1:'+port,invite='fljoin_'+'d'.repeat(24);
- const proc=spawn(process.execPath,['dist/index.js'],{env:{...process.env,PORT:String(port),INSTALLATIONS:JSON.stringify({one:token,two:'c'.repeat(64)}),WEBHOOK_ROUTES:JSON.stringify({[hook]:'one',[invite]:'one'})}});
+ const proc=spawn(process.execPath,['dist/index.js'],{env:{...process.env,PORT:String(port),RELAY_PHONE_RATE_LIMIT:'1200',INSTALLATIONS:JSON.stringify({one:token,two:'c'.repeat(64)}),WEBHOOK_ROUTES:JSON.stringify({[hook]:'one',[invite]:'one'})}});
  let ws;
  try{
- await Promise.race([once(proc.stdout,'data'),new Promise((_,reject)=>setTimeout(()=>reject(Error('startup timeout')),5000))]);
+ await waitForRelay(proc);
  assert.equal((await fetch(base+'/one/api/webhook/'+hook)).status,503);
  assert.equal((await fetch(base+'/api/webhook/'+hook,{method:'POST'})).status,503);
  const bad=new WebSocket(base.replace('http','ws')+'/v1/connect/one',{headers:{Authorization:'Bearer wrong'}});
@@ -37,11 +47,34 @@ test('relay auth, isolation and round trip',async()=>{
  assert.ok(!JSON.stringify(logs).includes(hook));assert.ok(!JSON.stringify(logs).includes(token));
  const report=await fetch(base+'/api/webhook/'+hook,{method:'POST',headers:{'User-Agent':'OwnTracks Android'},body:JSON.stringify({_type:'encrypted',data:'test'})});
  assert.equal(report.status,200);
+ // A reconnect burst must exceed the previous 120/minute limit without throttling.
+ for(let i=0;i<150;i++){
+  const queued=await fetch(base+'/api/webhook/'+hook,{method:'POST',body:JSON.stringify({_type:'encrypted',data:'queued-'+i})});
+  assert.equal(queued.status,200);assert.deepEqual(await queued.json(),{_type:'encrypted',data:'queued-'+i});
+ }
  const phones=await (await fetch(base+'/relay/admin/api/phones')).json();
  assert.equal(phones.phones.length,1);assert.equal(phones.phones[0].platform,'Android');assert.equal(phones.phones[0].status,'recent');assert.ok(phones.phones[0].last_delivery);assert.ok(!JSON.stringify(phones).includes(hook));
  const hooks=await (await fetch(base+'/relay/admin/api/webhooks')).json();
  assert.equal(hooks.webhooks.length,2);assert.ok(hooks.webhooks.every(h=>h.hook.length===12));
  const status=await (await fetch(base+'/relay/admin/api/status')).json();assert.ok(status.totals.received>=9);assert.ok(status.totals.delivered>=4);
  const ws2=new WebSocket(base.replace('http','ws')+'/relay/v1/connect/two',{headers:{Authorization:'Bearer '+'c'.repeat(64)}});await once(ws2,'open');ws2.terminate();
+ }finally{ws?.terminate();proc.kill();await once(proc,'exit')}
+});
+
+test('phone rate limit is configurable, independent per webhook, and does not raise the invitation limit',async()=>{
+ const port=19147,token='a'.repeat(64),first='b'.repeat(48),second='c'.repeat(48),invite='fljoin_'+'d'.repeat(24),base='http://127.0.0.1:'+port;
+ const proc=spawn(process.execPath,['dist/index.js'],{env:{...process.env,PORT:String(port),RELAY_PHONE_RATE_LIMIT:'3',INSTALLATIONS:JSON.stringify({one:token}),WEBHOOK_ROUTES:JSON.stringify({[first]:'one',[second]:'one',[invite]:'one'})}});
+ let ws;
+ try{
+  await waitForRelay(proc);
+  ws=new WebSocket(base.replace('http','ws')+'/v1/connect/one',{headers:{Authorization:'Bearer '+token}});
+  await once(ws,'open');
+  ws.on('message',buf=>{const msg=JSON.parse(buf);ws.send(JSON.stringify({id:msg.id,status:200,body:Buffer.from('[]').toString('base64'),content_type:'application/json'}))});
+  const post=hook=>fetch(base+'/api/webhook/'+hook,{method:'POST',body:'{"_type":"encrypted","data":"test"}'});
+  for(let i=0;i<3;i++){const res=await post(first);assert.equal(res.status,200);await res.text()}
+  const limited=await post(first);assert.equal(limited.status,429);assert.ok(Number(limited.headers.get('retry-after'))>=1&&Number(limited.headers.get('retry-after'))<=60);await limited.text();
+  const independent=await post(second);assert.equal(independent.status,200);await independent.text();
+  for(let i=0;i<120;i++){const res=await fetch(base+'/api/webhook/'+invite);assert.equal(res.status,200);await res.text()}
+  const invitationLimited=await fetch(base+'/api/webhook/'+invite);assert.equal(invitationLimited.status,429);await invitationLimited.text();
  }finally{ws?.terminate();proc.kill();await once(proc,'exit')}
 });
