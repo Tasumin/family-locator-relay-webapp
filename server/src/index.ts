@@ -45,6 +45,13 @@ if(statePath&&Object.values(managed.households||{}).some(h=>!h.created)){
 const sessions=new Map<string,{household:string;expires:number}>();
 const portalOrigin='https://trailvyu.com';
 const accountPage=readFileSync(new URL('../public/account.html',import.meta.url));
+const cardAssets:Record<string,{path:string;type:string}>={
+ 'family-locator.js':{path:'../public/card/family-locator.js',type:'application/javascript'},
+ 'maplibre-gl.js':{path:'../node_modules/maplibre-gl/dist/maplibre-gl.js',type:'application/javascript'},
+ 'maplibre-gl.css':{path:'../node_modules/maplibre-gl/dist/maplibre-gl.css',type:'text/css'},
+ 'icons.js':{path:'../public/card/icons.js',type:'application/javascript'},
+ 'adapter.js':{path:'../public/card-adapter.js',type:'application/javascript'}
+};
 const randomSecret=()=>randomBytes(32).toString('hex');
 const hashPassword=(password:string,salt:string)=>new Promise<string>((resolve,reject)=>scrypt(password,salt,64,{N:32768,r:8,p:1,maxmem:64*1024*1024},(err,key)=>err?reject(err):resolve(key.toString('hex'))));
 function householdSession(req:IncomingMessage){
@@ -157,8 +164,14 @@ const server=http.createServer(async(req,res)=>{
  const u=new URL(req.url||'/','http://localhost');
  if(u.pathname.startsWith('/relay/')) u.pathname=u.pathname.slice(6);
  if(u.pathname==='/health'&&req.method==='GET')return send(res,200,{status:'ok',connected:peers.size});
+ if(u.pathname.startsWith('/account/assets/')&&req.method==='GET'){
+  const name=u.pathname.slice('/account/assets/'.length);
+  const asset=Object.hasOwn(cardAssets,name)?cardAssets[name]:null;
+  if(!asset)return send(res,404,{error:'Not found'});
+  try{const data=readFileSync(new URL(asset.path,import.meta.url));res.writeHead(200,{'Content-Type':asset.type,'Cache-Control':'no-cache','X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin'});return res.end(data)}catch{return send(res,503,{error:'Dashboard assets unavailable'})}
+ }
  if(u.pathname==='/account'&&req.method==='GET'){
-  res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"});return res.end(accountPage);
+  res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://server.arcgisonline.com https://tiles.openfreemap.org; img-src 'self' data: blob: https://server.arcgisonline.com https://tiles.openfreemap.org; worker-src blob:; child-src blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"});return res.end(accountPage);
  }
  if(u.pathname==='/admin/api/account-invites'&&req.method==='POST'){
   if(!statePath)return send(res,503,{error:'Enrollment disabled'});
@@ -173,6 +186,48 @@ const server=http.createServer(async(req,res)=>{
   const action=u.pathname.slice('/account/api/'.length);
   if(action==='me'&&req.method==='GET'){
    const auth=householdSession(req);return auth?send(res,200,accountPublic(auth.household)):send(res,401,{error:'Sign in required'});
+  }
+  if(['card','track','driving'].includes(action)&&req.method==='GET'){
+   const auth=householdSession(req);
+   if(!auth)return send(res,401,{error:'Sign in required'});
+   if(req.headers['x-fl-action']!=='1')return send(res,403,{error:'Invalid request'});
+   if(!permit('card:'+action+':'+auth.household.id,action==='track'?160:action==='card'?12:12))return send(res,429,{error:'Try again shortly'});
+   const installation=auth.household.installation,peer=installation&&peers.get(installation);
+   if(!peer||peer.ws.readyState!==WebSocket.OPEN)return send(res,503,{error:'Home Assistant is offline'});
+   if(peer.pending.size>=16)return send(res,429,{error:'Connection busy'});
+   const id=randomBytes(16).toString('hex'),member=u.searchParams.get('member')||'';
+   const request:Record<string,unknown>={id,type:action==='card'?'web_card':action==='track'?'web_track':'web_driving'};
+   if(action!=='card'){
+    if(!/^[a-zA-Z0-9_-]{1,80}$/.test(member))return send(res,400,{error:'Invalid member'});
+    request.member=member;
+    if(action==='track'){
+     const start=u.searchParams.get('start')||'',end=u.searchParams.get('end');
+     if(!/^\d{1,10}$/.test(start)||(end!==null&&!/^\d{1,10}$/.test(end)))return send(res,400,{error:'Invalid date range'});
+     request.start=Number(start);if(end!==null)request.end=Number(end);
+    }else{const weeks=u.searchParams.get('weeks')||'4';if(!/^[1-4]$/.test(weeks))return send(res,400,{error:'Invalid weeks'});request.weeks=Number(weeks)}
+   }
+   try{
+    const reply=await new Promise<Reply>((resolve,reject)=>{
+     const timer=setTimeout(()=>{peer.pending.delete(id);reject(Error('Timeout'))},12000);
+     peer.pending.set(id,{resolve,reject,timer});
+     peer.ws.send(JSON.stringify(request),err=>{if(err){clearTimeout(timer);peer.pending.delete(id);reject(err)}});
+    });
+    const current=householdSession(req);
+    if(!current||current.household.id!==auth.household.id||current.household.installation!==installation)return send(res,401,{error:'Sign in required'});
+    const body=Buffer.from(reply.body,'base64');if(body.length>MAX)throw Error('Response limit');
+    const data=JSON.parse(body.toString('utf8'));
+    if(reply.status!==200)return send(res,[400,403,413,503].includes(reply.status)?reply.status:503,{error:typeof data.error==='string'?data.error.slice(0,160):'Request unavailable'});
+    if(action==='card'){
+     if(typeof data.enabled!=='boolean'||!Array.isArray(data.members))throw Error('Invalid response');
+     const num=(v:unknown,min:number,max:number)=>typeof v==='number'&&Number.isFinite(v)&&v>=min&&v<=max?v:null;
+     const str=(v:unknown)=>typeof v==='string'?v.slice(0,80):null;
+     const members=data.members.slice(0,500).map((m:any)=>({id:str(m.id),name:str(m.name),tid:str(m.tid),kid:m.kid===true,status:str(m.status),motion:str(m.motion),mode:str(m.mode),connected:m.connected===true,platform:str(m.platform),source:str(m.source),source_kind:str(m.source_kind),lat:num(m.lat,-90,90),lon:num(m.lon,-180,180),timestamp:num(m.timestamp,0,4102444800),accuracy:num(m.accuracy,0,100000),battery:num(m.battery,0,100),charging:m.charging===true,speed_kmh:num(m.speed_kmh,0,500),heading:num(m.heading,0,360),checked:num(m.checked,0,4102444800)}));
+     return send(res,200,{enabled:data.enabled,history:data.history===true,speeding_mph:num(data.speeding_mph,0,200),members:data.enabled?members:[]});
+    }
+    if(action==='track'&&(!Array.isArray(data.fields)||!Array.isArray(data.points)||data.points.length>400))throw Error('Invalid history');
+    if(action==='driving'&&!Array.isArray(data.weeks))throw Error('Invalid report');
+    return send(res,200,data);
+   }catch{return send(res,503,{error:'Family Locator is temporarily unavailable or needs an update'})}
   }
   if(action==='locations'&&req.method==='GET'){
    const auth=householdSession(req);

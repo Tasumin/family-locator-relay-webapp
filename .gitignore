@@ -15,3 +15,5 @@ server/dist/
 
 .webhook-routes.json
 .webhook-routes.json.tmp
+
+server/public/card/

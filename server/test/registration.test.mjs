@@ -32,6 +32,12 @@ test('direct HA registration is retry safe and does not duplicate accounts',asyn
   ws.on('message',buf=>{const msg=JSON.parse(buf);if(msg.type==='web_snapshot')ws.send(JSON.stringify({id:msg.id,status:200,content_type:'application/json',body:Buffer.from(JSON.stringify({enabled:true,members:[{id:'a',name:'Test',lat:10,lon:20,secret:'hidden'}]})).toString('base64')}))});
   const view=await fetch(base+'/relay/account/api/locations',{headers:{Cookie:cookie,'X-FL-Action':'1'}});
   assert.equal(view.status,200);const snapshot=await view.json();assert.equal(snapshot.members[0].lat,10);assert.ok(!JSON.stringify(snapshot).includes('hidden'));
+  assert.equal((await fetch(base+'/relay/account/api/card',{headers:{'X-FL-Action':'1'}})).status,401);
+  assert.equal((await fetch(base+'/relay/account/api/track?member=a&start=0',{headers:{Cookie:cookie}})).status,403);
+  ws.on('message',buf=>{const msg=JSON.parse(buf);if(msg.type==='web_card')ws.send(JSON.stringify({id:msg.id,status:200,content_type:'application/json',body:Buffer.from(JSON.stringify({enabled:true,history:false,members:[{id:'a',name:'Test',lat:10,lon:20,secret:'hidden'}]})).toString('base64')}));if(msg.type==='web_track')ws.send(JSON.stringify({id:msg.id,status:403,content_type:'application/json',body:Buffer.from(JSON.stringify({error:'History disabled'})).toString('base64')}))});
+  const cardResponse=await fetch(base+'/relay/account/api/card',{headers:{Cookie:cookie,'X-FL-Action':'1'}});
+  assert.equal(cardResponse.status,200);const card=await cardResponse.json();assert.equal(card.history,false);assert.ok(!JSON.stringify(card).includes('hidden'));
+  assert.equal((await fetch(base+'/relay/account/api/track?member=a&start=0',{headers:{Cookie:cookie,'X-FL-Action':'1'}})).status,403);
   const close=once(ws,'close');
   try{
    const del=force=>fetch(base+'/relay/admin/api/households/'+h.id,{method:'DELETE',headers:{Origin:'https://trailvyu.com','X-Relay-Admin':'delete-household','Content-Type':'application/json'},body:JSON.stringify({confirm:h.id,force})});

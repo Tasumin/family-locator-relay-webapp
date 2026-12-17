@@ -1,47 +1,27 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Family Locator · Household</title><style>
-:root{color-scheme:dark}*{box-sizing:border-box}body{font:16px system-ui;background:#101827;color:#e5edf8;margin:0;padding:28px}main{max-width:850px;margin:auto}h1{font-size:28px}p{color:#a7b6cc;line-height:1.5}section{background:#192538;border:1px solid #34445c;padding:22px;border-radius:14px;margin:16px 0}label{display:block;margin:14px 0 6px}input,button{font:inherit;padding:12px;border:1px solid #52657d;border-radius:7px;background:#101827;color:inherit;width:100%}button{cursor:pointer;margin-top:14px;background:#315477}button.secondary{background:#101827}button:disabled{opacity:.5}code{display:block;overflow-wrap:anywhere;padding:15px;background:#101827;user-select:all}a{color:#a5cfff}[hidden]{display:none!important}#message{min-height:24px;color:#f0ba75}
+:root{color-scheme:dark}*{box-sizing:border-box}body{font:16px system-ui;background:#101827;color:#e5edf8;margin:0;padding:28px}main{max-width:1500px;margin:auto}h1{font-size:28px}p{color:#a7b6cc;line-height:1.5}section{background:#192538;border:1px solid #34445c;padding:22px;border-radius:14px;margin:16px 0}label{display:block;margin:14px 0 6px}input,button{font:inherit;padding:12px;border:1px solid #52657d;border-radius:7px;background:#101827;color:inherit;width:100%}button{cursor:pointer;margin-top:14px;background:#315477}button.secondary{background:#101827}button:disabled{opacity:.5}code{display:block;overflow-wrap:anywhere;padding:15px;background:#101827;user-select:all}a{color:#a5cfff}[hidden]{display:none!important}#message{min-height:24px;color:#f0ba75}
+body.signed main>section#home{padding:8px;background:transparent;border:none}body.signed{padding:12px}people-map-card{display:block;width:100%;min-height:500px}#guest{max-width:520px;margin:16px auto}#logout{width:auto;float:right;margin-top:4px}#viewStatus{margin:6px 0}#dashboard{clear:both}
 </style><main><h1>Family Locator</h1><p>Your household, your connection. View your family from any browser.</p><p id="message" role="status"></p>
 <section id="guest"><h2 id="heading">Sign in</h2><form id="auth"><div id="registerFields" hidden><label for="name">Household name</label><input id="name" maxlength="80" autocomplete="organization"></div><label for="email">Email</label><input type="email" id="email" required autocomplete="email"><label for="password">Password</label><input type="password" id="password" required minlength="12" maxlength="128" autocomplete="current-password"><button id="submit">Sign in</button></form><button class="secondary" id="toggle">Create a household account</button></section>
-<section id="home" hidden><h2 id="household"></h2><p id="connection"></p><div id="pairArea"><button id="pair">Connect Home Assistant</button><div id="codeArea" hidden><p>In Home Assistant, add Family Locator and choose Connect an existing household, or open its existing Configure screen. Paste this one-time pairing code.</p><code id="code"></code><p>Expires in 10 minutes. A new code invalidates the previous one.</p></div></div><div id="view" hidden><h3>Family locations</h3><p id="viewStatus" role="status"></p><svg id="plot" viewBox="0 0 640 320" width="100%" role="img" aria-label="Relative family positions, not a street map" style="background:#101827;border-radius:10px" hidden></svg><div id="people"></div><button class="secondary" id="reloadLocations">Refresh locations</button><p>Relative position diagram, not a street map. Open a map for an individual member if needed.</p></div><button class="secondary" id="logout">Sign out</button></section><p>Location history stays in Home Assistant. The web view shows only members explicitly enabled by your household administrator.</p></main><script>
+<section id="home" hidden><h2 id="household"></h2><p id="connection"></p><div id="pairArea"><button id="pair">Connect Home Assistant</button><div id="codeArea" hidden><p>In Home Assistant, add Family Locator and choose Connect an existing household, or open its existing Configure screen. Paste this one-time pairing code.</p><code id="code"></code><p>Expires in 10 minutes. A new code invalidates the previous one.</p></div></div><div id="view" hidden><p id="viewStatus" role="status"></p><div id="dashboard"></div></div><button class="secondary" id="logout">Sign out</button></section><p>Location history stays in Home Assistant. The web view shows only members explicitly enabled by your household administrator.</p></main><script src="/relay/account/assets/icons.js"></script><script src="/relay/account/assets/family-locator.js"></script><script src="/relay/account/assets/adapter.js"></script><script>
 const $=id=>document.getElementById(id);let register=false;const api='/relay/account/api/';
 async function call(action,data){const r=await fetch(api+action,data===undefined?{cache:'no-store',headers:{'X-FL-Action':'1'}}:{method:'POST',headers:{'Content-Type':'application/json','X-FL-Action':'1'},body:JSON.stringify(data),cache:'no-store'});const x=await r.json();if(!r.ok)throw Error(x.error||'Request failed');return x}
 let currentHome=null,loading=false,epoch=0;
-function show(h){currentHome=h;$('guest').hidden=true;$('home').hidden=false;$('household').textContent=h.name;$('connection').textContent=h.installation?(h.connected?'Home Assistant connected':'Home Assistant paired · offline'):'No Home Assistant paired';$('pairArea').hidden=!!h.installation;$('view').hidden=!h.installation;if(h.installation){$('code').textContent='';$('codeArea').hidden=true}else clearView('No household connection')}
+function show(h){if(currentHome&&currentHome.id!==h.id){epoch++;clearView('Switching household')}currentHome=h;document.body.classList.add('signed');$('guest').hidden=true;$('home').hidden=false;$('household').textContent=h.name;$('connection').textContent=h.installation?(h.connected?'Home Assistant connected':'Home Assistant paired · offline'):'No Home Assistant paired';$('pairArea').hidden=!!h.installation;$('view').hidden=!h.installation;if(h.installation){$('code').textContent='';$('codeArea').hidden=true}else clearView('No household connection')}
 $('toggle').onclick=()=>{register=!register;$('registerFields').hidden=!register;$('heading').textContent=register?'Create household':'Sign in';$('submit').textContent=$('heading').textContent;$('toggle').textContent=register?'Already have an account? Sign in':'Create a household account';$('password').autocomplete=register?'new-password':'current-password'};
 $('auth').onsubmit=async e=>{e.preventDefault();$('submit').disabled=true;try{show(await call(register?'register':'login',{name:$('name').value,email:$('email').value,password:$('password').value}));loadLocations();$('password').value='';$('message').textContent=''}catch(e){$('message').textContent=e.message}finally{$('submit').disabled=false}};
 $('pair').onclick=async()=>{try{const x=await call('pair',{});$('code').textContent=x.pairing_code;$('codeArea').hidden=false;$('message').textContent='Pairing code ready'}catch(e){$('message').textContent=e.message}};
 $('logout').onclick=async()=>{try{epoch++;currentHome=null;clearView('Signed out');await call('logout',{});location.reload()}catch(e){$('message').textContent=e.message}};
-function clearView(message){$('viewStatus').textContent=message;$('people').replaceChildren();$('plot').replaceChildren();$('plot').hidden=true}
-function svg(tag,attrs){const node=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const [k,v] of Object.entries(attrs))node.setAttribute(k,String(v));return node}
-function render(data){
- clearView(data.enabled?'Updated '+new Date().toLocaleTimeString():'Web access is disabled. Ask your household administrator to enable members in Family Locator tracking settings.');
- if(!data.enabled)return;
- const points=data.members.filter(m=>m.lat!==null&&m.lon!==null);
- const plot=$('plot');plot.hidden=!points.length;
- if(points.length){
-  const lat0=points[0].lat,lon0=points[0].lon;
-  const positions=points.map(m=>({m,x:((m.lon-lon0+540)%360-180)*Math.max(.01,Math.cos(lat0*Math.PI/180)),y:m.lat-lat0}));
-  const xs=positions.map(p=>p.x),ys=positions.map(p=>p.y),minX=Math.min(...xs),maxX=Math.max(...xs),minY=Math.min(...ys),maxY=Math.max(...ys);
-  const scale=Math.min(520/Math.max(maxX-minX,.0001),220/Math.max(maxY-minY,.0001));
-  for(let x=40;x<640;x+=40)plot.append(svg('line',{x1:x,y1:0,x2:x,y2:320,stroke:'#25364b'}));
-  for(let y=40;y<320;y+=40)plot.append(svg('line',{x1:0,y1:y,x2:640,y2:y,stroke:'#25364b'}));
-  for(const p of positions){const x=320+(p.x-(minX+maxX)/2)*scale,y=160-(p.y-(minY+maxY)/2)*scale;
-   plot.append(svg('circle',{cx:x,cy:y,r:11,fill:'#4fd1ff',stroke:'white','stroke-width':2}));const label=svg('text',{x,y:y-17,fill:'#e5edf8','font-size':13,'text-anchor':'middle'});label.textContent=p.m.name;plot.append(label)}
- }
- for(const m of data.members){
-  const card=document.createElement('section'),title=document.createElement('strong'),detail=document.createElement('p');title.textContent=m.name;
-  detail.textContent=(m.timestamp?'Last location '+new Date(m.timestamp*1000).toLocaleString():'No location yet')+' · Battery '+(m.battery===null?'unknown':m.battery+'%')+(m.speed_kmh===null?'':' · '+Math.round(m.speed_kmh*.621371)+' mph');
-  card.append(title,detail);
-  if(m.lat!==null&&m.lon!==null){const link=document.createElement('a');link.href='https://www.openstreetmap.org/?mlat='+encodeURIComponent(m.lat)+'&mlon='+encodeURIComponent(m.lon)+'#map=16/'+encodeURIComponent(m.lat)+'/'+encodeURIComponent(m.lon);link.target='_blank';link.rel='noopener noreferrer';link.textContent='Open location in map (external site)';card.append(link)}
-  $('people').append(card)
- }
-}
+function clearView(message){$('viewStatus').textContent=message;window.familyLocatorPortal?.clear()}
 async function loadLocations(){
  if(loading||!currentHome?.installation)return;loading=true;const version=epoch;
- try{const data=await call('locations');if(version===epoch&&currentHome)render(data)}
+ try{const data=await call('card');if(version===epoch&&currentHome){
+  $('viewStatus').textContent=data.enabled?'Updated '+new Date().toLocaleTimeString():'Web access is disabled. Ask your household administrator to enable members in Family Locator tracking settings.';
+  if(!window.familyLocatorPortal)throw Error('Dashboard assets unavailable');
+  if(data.enabled)window.familyLocatorPortal.render(data,currentHome.id);else window.familyLocatorPortal.clear();
+ }}
  catch(e){if(version===epoch)clearView(e.message)}finally{loading=false}
 }
-$('reloadLocations').onclick=loadLocations;
-async function refreshHome(){try{show(await call('me'));await loadLocations()}catch{epoch++;currentHome=null;clearView('Sign in required');$('home').hidden=true;$('guest').hidden=false}}
+async function refreshHome(){try{show(await call('me'));await loadLocations()}catch{epoch++;currentHome=null;clearView('Sign in required');$('home').hidden=true;$('guest').hidden=false;document.body.classList.remove('signed')}}
 refreshHome();setInterval(()=>{if(!$('home').hidden)refreshHome()},15000);
 </script></html>
