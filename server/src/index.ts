@@ -15,7 +15,8 @@ for(const [hook,owner] of Object.entries(rawRoutes)){
 }
 const statePath=process.env.RELAY_STATE_FILE;
 type Household={id:string;name:string;email:string;salt:string;password:string;installation:string|null};
-type Managed={tokens:Record<string,string>;routes:Record<string,string>;households?:Record<string,Household>;invites?:Record<string,number>;pairings?:Record<string,{household:string;expires:number}>};
+type SetupIdentity={installation:string;proof:string};
+type Managed={identities?:Record<string,SetupIdentity>;tokens:Record<string,string>;routes:Record<string,string>;households?:Record<string,Household>;invites?:Record<string,number>;pairings?:Record<string,{household:string;expires:number}>};
 let managed:Managed={tokens:{},routes:{}};
 const digest=(token:string)=>createHash('sha256').update(token).digest('hex');
 if(statePath&&existsSync(statePath)){
@@ -168,12 +169,28 @@ const server=http.createServer(async(req,res)=>{
   if(!statePath)return send(res,503,{error:'Enrollment disabled'});
   if(!permit('pair-exchange',60))return send(res,429,{error:'Try again later'});
   const x=await accountJSON(req),code=typeof x.code==='string'?x.code.trim().toLowerCase():'';
+  const uid=typeof x.uid==='string'?x.uid:'',secret=typeof x.secret==='string'?x.secret:'';
+  const hasIdentity=!!(uid||secret);
+  if(hasIdentity&&(!/^[a-f0-9]{32}$/.test(uid)||!/^[a-f0-9]{64}$/.test(secret)))return send(res,400,{error:'Invalid setup identity'});
+  const identity=hasIdentity?managed.identities?.[uid]:undefined;
+  // The random proof, not the public UID, authenticates a retry. Never issue a token to a UID alone.
+  if(identity){
+   if(!equal(identity.proof,digest(secret)))return send(res,403,{error:'Installation identity mismatch'});
+   if(code){
+    const pending=managed.pairings?.[digest(code)];
+    if(pending&&managed.households?.[pending.household]?.installation!==identity.installation)return send(res,409,{error:'This HA is already linked to another installation'});
+   }
+   if(!equal(managed.tokens[identity.installation]||'',digest(secret)))return send(res,409,{error:'Installation credentials changed'});
+   return send(res,200,{installation_id:identity.installation,tunnel_token:secret});
+  }
   if(!/^[a-f0-9]{24}$/.test(code))return send(res,400,{error:'Invalid pairing code'});
   const key=digest(code),pair=managed.pairings?.[key],household=pair&&managed.households?.[pair.household];
   if(!pair||pair.expires<=Date.now()||!household||household.installation)return send(res,400,{error:'Invalid or expired pairing code'});
-  const id='ha-'+randomBytes(12).toString('hex'),token=randomSecret(),hash=digest(token);
+  if(Object.keys(managed.tokens).length>=1000)return send(res,409,{error:'Installation limit'});
+  const id='ha-'+randomBytes(12).toString('hex'),token=hasIdentity?secret:randomSecret(),hash=digest(token);
   const pairings={...managed.pairings};delete pairings[key];
-  persist({...managed,pairings,tokens:{...managed.tokens,[id]:hash},households:{...managed.households,[household.id]:{...household,installation:id}}});
+  const identities=hasIdentity?{...managed.identities,[uid]:{installation:id,proof:hash}}:managed.identities;
+  persist({...managed,identities,pairings,tokens:{...managed.tokens,[id]:hash},households:{...managed.households,[household.id]:{...household,installation:id}}});
   credentials.set(id,hash);log({event:'household_paired',level:'info',installation:id});
   return send(res,201,{installation_id:id,tunnel_token:token});
  }
