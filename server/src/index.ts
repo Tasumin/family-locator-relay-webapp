@@ -48,6 +48,7 @@ const portalOrigins=new Set([portalOrigin,'https://clanradar.net']);
 function allowedPortalOrigin(req:IncomingMessage){const origin=req.headers.origin;const host=req.headers.host;return typeof origin==='string'&&portalOrigins.has(origin)&&origin==='https://'+host;}
 // Direct loopback tests and legacy local administration use the original origin.
 function portalOriginOK(req:IncomingMessage){return allowedPortalOrigin(req)||((req.headers.host||'').match(/^(?:127\.0\.0\.1|localhost):\d+$/)&&req.headers.origin===portalOrigin);}
+const landingPage=readFileSync(new URL('../public/landing.html',import.meta.url));
 const accountPage=readFileSync(new URL('../public/account.html',import.meta.url));
 const cardAssets:Record<string,{path:string;type:string}>={
  'family-locator.js':{path:'../public/card/family-locator.js',type:'application/javascript'},
@@ -169,6 +170,10 @@ const server=http.createServer(async(req,res)=>{
  const u=new URL(req.url||'/','http://localhost');
  if(u.pathname.startsWith('/relay/')) u.pathname=u.pathname.slice(6);
  if(u.pathname==='/health'&&req.method==='GET')return send(res,200,{status:'ok',connected:peers.size});
+ if(u.pathname==='/'&&req.headers.host==='clanradar.net'&&(req.method==='GET'||req.method==='HEAD')){
+  res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-cache','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"});
+  return res.end(req.method==='HEAD'?undefined:landingPage);
+ }
  if(u.pathname.startsWith('/account/assets/')&&req.method==='GET'){
   const name=u.pathname.slice('/account/assets/'.length);
   const asset=Object.hasOwn(cardAssets,name)?cardAssets[name]:null;

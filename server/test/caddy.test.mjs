@@ -13,6 +13,6 @@ test('Caddy dual domain merge is idempotent and preserves TrailVyu routing',()=>
  const run=(src,dst)=>execFileSync(process.execPath,['../deploy/merge-caddy.mjs',src,dst],{env});
  run(a,b);const out=readFileSync(b,'utf8');run(b,a);assert.equal(readFileSync(a,'utf8'),out);
  assert.ok(out.includes('clanradar.net {'));assert.ok(out.includes('redir /account 302'));assert.equal(out.match(/reverse_proxy 127\.0\.0\.1:3000/g).length,1);
- assert.ok(out.includes('handle /admin/* {'));assert.ok(out.includes('handle /account/* {'));assert.equal(out.match(/basic_auth \{/g).length,4);
+ assert.ok(out.includes('handle / {\n        reverse_proxy 127.0.0.1:18080\n    }'));assert.ok(out.includes('handle /admin/* {'));assert.ok(out.includes('handle /account/* {'));assert.equal(out.match(/basic_auth \{/g).length,4);
  }finally{rmSync(dir,{recursive:true,force:true})}
 });

@@ -244,3 +244,6 @@ ClanRadar is the product name for the web portal and Home Assistant integration.
 
 ### 0.10.5 – Responsive full-page dashboard
 Uses the ClanRadar 2.21.2 shared card with explicit full-page layout. Desktop map fills the available viewport; narrow screens stack the member list beneath a taller map. Both legacy and ClanRadar account URLs remain supported. Deploy with frdeploy; no Caddy change needed.
+
+### 0.10.6 – Public ClanRadar landing page
+The root of clanradar.net now serves a static coming-soon page with household sign-in and Home Assistant integration links. Native mobile apps and standalone households are described as planned, not available. No tracking data or third-party analytics on the landing page. Deploy with frdeploy, then rerun sudo bash deploy/configure-caddy.sh --enable-relay to replace the old root redirect. Existing endpoints are unchanged.

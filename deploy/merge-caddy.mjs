@@ -129,7 +129,7 @@ const clanSite=[
  '        redir /account 302',
  '    }',
  '    handle / {',
- '        redir /account 302',
+ '        reverse_proxy 127.0.0.1:'+port,
  '    }',
  '    handle {',
  '        respond 404',
