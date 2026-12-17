@@ -2,7 +2,7 @@
 import {createHash} from 'node:crypto';
 import {mkdirSync,writeFileSync} from 'node:fs';
 import * as mdi from '@mdi/js';
-const ref='fcf60d168483c84168646ff0a3d48dd5e32431dc',expected='ebbb169b9ef50d82deb7e1e9c5518ca80d967827';
+const ref='32cb09fc9aab41a9ec12e9a80cb9c8de628b6c00',expected='8120452f270647817f8304a009bcbf260381d28d';
 const url='https://raw.githubusercontent.com/Tasumin/family-locator/'+ref+'/custom_components/family_locator/frontend/family-locator.js';
 const response=await fetch(url,{signal:AbortSignal.timeout(30000)});
 if(!response.ok)throw Error('Cannot download pinned dashboard: '+response.status);
@@ -10,12 +10,7 @@ const bytes=Buffer.from(await response.arrayBuffer());
 const hash=createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex');
 if(hash!==expected)throw Error('Dashboard asset hash mismatch');
 mkdirSync(new URL('../public/card/',import.meta.url),{recursive:true});
-const source=bytes.toString('utf8');
-const original="const WEB_PORTAL = location.pathname === '/relay/account';";
-const root="const ASSET_ROOT = WEB_PORTAL ? '/relay/account/assets' : '/family_locator_static';";
-if(!source.includes(original)||!source.includes(root))throw Error('Unexpected shared dashboard asset paths');
-const browser=source.replace(original,"const WEB_PORTAL = ['/relay/account','/account'].includes(location.pathname);").replace(root,"const ASSET_ROOT = WEB_PORTAL ? location.pathname + '/assets' : '/family_locator_static';");
-writeFileSync(new URL('../public/card/family-locator.js',import.meta.url),browser);
+writeFileSync(new URL('../public/card/family-locator.js',import.meta.url),bytes);
 const icons=Object.fromEntries(Object.entries(mdi).filter(([k,v])=>k.startsWith('mdi')&&typeof v==='string'));
 const implementation=`(() => {
 const paths=${JSON.stringify(icons)};

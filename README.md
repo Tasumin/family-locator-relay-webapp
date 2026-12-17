@@ -1,8 +1,8 @@
-# Family Locator Relay Webapp
+# ClanRadar Relay Webapp
 
 **Version 0.6.0 · Native Linux deployment · Node.js / TypeScript**
 
-A standalone reverse tunnel relay for Family Locator and Home Assistant. Caddy provides the planned public HTTPS/WSS entry point at `https://trailvyu.com/relay`. Home Assistant connects outbound, so no inbound ports are needed on the home router.
+A standalone reverse tunnel relay for ClanRadar and Home Assistant. Caddy provides the planned public HTTPS/WSS entry point at `https://trailvyu.com/relay`. Home Assistant connects outbound, so no inbound ports are needed on the home router.
 
 > Development prototype. The public relay is not yet production-ready. Keep the dashboard and relay private until authentication, abuse protection and end-to-end security testing are complete.
 
@@ -105,7 +105,7 @@ No new port, DNS record or site block is required if trailvyu.com already resolv
 | Relay base | https://trailvyu.com/relay |
 | Admin | https://trailvyu.com/relay/admin |
 | Tunnel (planned) | wss://trailvyu.com/relay/v1/connect/local-test |
-| Native Family Locator webhook | https://trailvyu.com/api/webhook/WEBHOOK_ID |
+| Native ClanRadar webhook | https://trailvyu.com/api/webhook/WEBHOOK_ID |
 
 For the confirmed TrailVyu VPS layout (trailvyu.com, www.trailvyu.com; existing proxy 127.0.0.1:3000), use the opt-in installer instead of editing manually:
 
@@ -134,11 +134,11 @@ The public admin and its API are protected by Caddy HTTP Basic authentication. T
 
 The ordinary deployment script does not edit your live Caddy configuration; the separate opt-in installer does. If your existing Caddy is not host-based, adjust its upstream networking before use.
 
-## Native Family Locator pilot (no upstream modification)
+## Native ClanRadar pilot (no upstream modification)
 
-Family Locator accepts only an HTTPS origin, so enter **https://trailvyu.com** in its public Home Assistant address field. It appends /api/webhook/WEBHOOK_ID. The relay resolves this exact ID to an installation using a private static map; unknown IDs return 404. The legacy prefixed URLs remain for private development only. Square's plural /api/webhooks/square stays on TrailVyu.
+ClanRadar accepts only an HTTPS origin, so enter **https://trailvyu.com** in its public Home Assistant address field. It appends /api/webhook/WEBHOOK_ID. The relay resolves this exact ID to an installation using a private static map; unknown IDs return 404. The legacy prefixed URLs remain for private development only. Square's plural /api/webhooks/square stays on TrailVyu.
 
-After generating a Family Locator device's webhook, copy the ID privately from the end of its generated URL. On the VPS:
+After generating a ClanRadar device's webhook, copy the ID privately from the end of its generated URL. On the VPS:
 
 ```bash
 cd ~/family-locator-relay-webapp
@@ -153,13 +153,13 @@ The explicit --enable-relay option opens only native webhook and tunnel paths, r
 
 ## Home-side tunnel agent
 
-The standalone Python client belongs on the home network, not the VPS. It is not yet integrated into the Family Locator custom component.
+The standalone Python client belongs on the home network, not the VPS. It is not yet integrated into the ClanRadar custom component.
 
 The client uses TUNNEL_URL, TUNNEL_TOKEN, HA_URL and ALLOWED_HOOKS environment variables. ALLOWED_HOOKS is a comma-separated exact allowlist of authorized Home Assistant webhook IDs. The existing local-test installation credential is generated during setup. Do not share it publicly.
 
 For local testing with synthetic data, create a webhook-triggered automation in Home Assistant, enable POST, keep local-only enabled and add a persistent notification action. Use its webhook ID in the client allowlist. A remote VPS-to-home connection requires a reachable secured tunnel endpoint; the loopback-only VPS service cannot receive remote clients directly.
 
-OwnTracks enrollment and webhook registration are not yet automatic. Family Locator's public URL can now be the bare HTTPS origin.
+OwnTracks enrollment and webhook registration are not yet automatic. ClanRadar's public URL can now be the bare HTTPS origin.
 
 ## Optional Windows development
 
@@ -188,7 +188,7 @@ Tests use a simulated WebSocket peer and cover authentication, offline handling,
 
 Implemented: Node.js/TypeScript relay, static installation credentials, WebSocket routing, reconnecting Python agent, webhook allowlist, read-only dashboard, native systemd deployment and one-command updates.
 
-Outstanding: application-native administrator authentication, persistent registration database, credential lifecycle, rate limits, replay protection, production TLS/WSS deployment, dependency lockfile, automatic enrollment, and end-to-end testing. Location history is not persisted by the relay. The original Family Locator repository is unchanged.
+Outstanding: application-native administrator authentication, persistent registration database, credential lifecycle, rate limits, replay protection, production TLS/WSS deployment, dependency lockfile, automatic enrollment, and end-to-end testing. Location history is not persisted by the relay. The original ClanRadar repository is unchanged.
 
 ## Troubleshooting
 
@@ -198,11 +198,11 @@ Outstanding: application-native administrator authentication, persistent registr
 - Failed health check: inspect the systemd journal. The script exits nonzero; no automatic rollback is available.
 - frdeploy not found: use ~/.local/bin/frdeploy after successful initial deployment.
 
-## Managed installations and optional Family Locator overlay
+## Managed installations and optional ClanRadar overlay
 
 Deploy with frdeploy. The authenticated relay admin panel has **Create relay installation**. Copy the returned JSON once into Home Assistant's configuration directory as family_locator_relay.json (keep private, mode 600). Each household has its own installation ID and token; tokens are hashed in the VPS state file /var/lib/family-relay/managed.json. Back up this state privately. No public anonymous registration; the existing Caddy admin authentication is required. No customer login or self-service account billing yet.
 
-The optional ha-overlay/ directory provides a built-in client and installer for the upstream Family Locator version inspected at ffba35f0f7dbf8e778670614285ba94902a80e10. It does not create a separate add-on. Copy both files into a private temporary folder on the Home Assistant machine, then run with Python: python install.py /config/custom_components/family_locator (use the actual config path). On HA OS the host may lack Python; run the installer inside the Home Assistant core container with files under /config. Restart Home Assistant. Set the existing Family Locator public URL to https://trailvyu.com. Do not change the global Home Assistant external URL.
+The optional ha-overlay/ directory provides a built-in client and installer for the upstream ClanRadar version inspected at ffba35f0f7dbf8e778670614285ba94902a80e10. It does not create a separate add-on. Copy both files into a private temporary folder on the Home Assistant machine, then run with Python: python install.py /config/custom_components/family_locator (use the actual config path). On HA OS the host may lack Python; run the installer inside the Home Assistant core container with files under /config. Restart Home Assistant. Set the existing ClanRadar public URL to https://trailvyu.com. Do not change the global Home Assistant external URL.
 
 The overlay synchronizes current location and active invitation IDs every two seconds when connected, using the authenticated tunnel; it removes stale managed routes and refuses collisions. It does not register Find My credential endpoints. It uses http://127.0.0.1:8123 by default; set ha_url to the local HA address in the JSON if necessary. Existing static local-test installations remain supported but cannot use automatic registration; create a new managed installation and remove old manual mappings before migrating the same webhook IDs. The overlay must be reapplied after upstream updates; this is not an independent fork or HACS release. No live HA or browser testing has been completed. Keep the pilot controlled.
 
@@ -210,13 +210,13 @@ The overlay synchronizes current location and active invitation IDs every two se
 The existing protected /relay/admin page now has Installations, Webhooks and Live logs tabs. Webhook fingerprints are the first 12 characters of SHA-256 of the secret ID. Counters include recognized webhook requests that fail before tunnel forwarding; 2xx indicates HTTP delivery, not location acceptance. Payload classification inspects only the OwnTracks envelope type and does not retain bodies. The latest 1,000 events and per-route counters are in memory, reset on restart; tunnel lifecycle events also go to the service journal. No GPS coordinates, raw webhook IDs, request bodies, tokens or IP addresses are logged by this feature. Keep Caddy log_skip enabled for relay paths. Deploy with frdeploy.
 
 ## Household accounts (0.8.0 pilot)
-Deploy with frdeploy and rerun bash deploy/configure-caddy.sh --enable-relay to expose the new portal and pairing route. Admin creates a one-use household invitation (24 hours) at /relay/admin. Household registers at https://trailvyu.com/relay/account, signs in, and generates a 10-minute one-use pairing code. Enter code in Family Locator 0.10.0 options. Existing installations are unaffected; migration/claiming existing manually created installations, password reset, verified email, self-service unpairing and standalone backend are not implemented. Account state is in the existing managed state file; passwords use salted scrypt, session cookies expire after 12 hours and sessions are in memory. Invitation and pairing secrets are stored hashed. Invitation-only pilot, not ready for unrestricted public signup. No location data stored. Account page only supported on canonical apex domain. Back up state privately.
+Deploy with frdeploy and rerun bash deploy/configure-caddy.sh --enable-relay to expose the new portal and pairing route. Admin creates a one-use household invitation (24 hours) at /relay/admin. Household registers at https://trailvyu.com/relay/account, signs in, and generates a 10-minute one-use pairing code. Enter code in ClanRadar 0.10.0 options. Existing installations are unaffected; migration/claiming existing manually created installations, password reset, verified email, self-service unpairing and standalone backend are not implemented. Account state is in the existing managed state file; passwords use salted scrypt, session cookies expire after 12 hours and sessions are in memory. Invitation and pairing secrets are stored hashed. Invitation-only pilot, not ready for unrestricted public signup. No location data stored. Account page only supported on canonical apex domain. Back up state privately.
 
 ## Retry-safe HA setup (0.8.1)
-Family Locator 0.11.0 creates a private random installation identity in HA storage before pairing. The server binds it to the household installation and permits authenticated retries with the same proof, returning the original credentials even if the first response was lost. UID alone is not authentication. Legacy pairing clients and existing installations remain supported. One household can have one HA installation. Keep HA backups private; cloning the HA storage also clones its identity. New accounts remain invitation-only. Existing installations created before identity support are not automatically claimed. No new Caddy routes beyond 0.8.0.
+ClanRadar 0.11.0 creates a private random installation identity in HA storage before pairing. The server binds it to the household installation and permits authenticated retries with the same proof, returning the original credentials even if the first response was lost. UID alone is not authentication. Legacy pairing clients and existing installations remain supported. One household can have one HA installation. Keep HA backups private; cloning the HA storage also clones its identity. New accounts remain invitation-only. Existing installations created before identity support are not automatically claimed. No new Caddy routes beyond 0.8.0.
 
 ## Direct HA household registration (0.8.2)
-Deploy and rerun `bash deploy/configure-caddy.sh --enable-relay` to expose POST /relay/v1/households. Family Locator 0.11.2 can create a household and bind an HA installation in one request with name, email, password, one-time administrator invite and persistent HA UID/secret. Existing authenticated identity retries return the same installation; duplicate email is rejected. Account password is salted and hashed; no password or invite is logged. Browser sign-in remains available. Existing manual installations are not automatically migrated. Invitation-only pilot.
+Deploy and rerun `bash deploy/configure-caddy.sh --enable-relay` to expose POST /relay/v1/households. ClanRadar 0.11.2 can create a household and bind an HA installation in one request with name, email, password, one-time administrator invite and persistent HA UID/secret. Existing authenticated identity retries return the same installation; duplicate email is rejected. Account password is salted and hashed; no password or invite is logged. Browser sign-in remains available. Existing manual installations are not automatically migrated. Invitation-only pilot.
 
 ## Household lifecycle (0.9.0)
 Open registration via HA or account portal, no invitation required. Existing global registration rate limits and account caps remain; email verification is not yet implemented. Admin Households & accounts tab shows persistent created and last authenticated connection timestamps, inactivity >15 days and removal candidates at >=30 days. No automatic removal. Legacy households start observation at migration. Connection timestamps update at connection/disconnection and hourly on heartbeat. Removing a household deletes its account, sessions, pairing codes, installation identity, token and routes; active connections need explicit force. Existing local HA location history is untouched. A removed household may register again. Static and unlinked manual installations are not household accounts. No new Caddy route required beyond 0.8.2.
@@ -228,7 +228,7 @@ Admin Phones tab shows one row per registered 48-character location webhook (exc
 Sign in at /relay/account to view explicitly authorized members (HA 0.11.6+). Default deny; HA admin selects consenting members. Server derives installation solely from authenticated household session, limits requests, rechecks session after tunnel response, and forwards an allowlisted read-only snapshot. Coordinates are processed in memory, not persisted or logged by the application. Hosted service can read snapshots; not end-to-end encrypted. No shared user credentials recommended; separate viewer accounts and permissions are future work. Relative positions diagram and optional external map links, no trip history. No Caddy change required for existing account routes.
 
 ## Shared browser dashboard (0.10.0)
-The portal uses the same card source as Family Locator 0.12.0, pinned to commit fcf60d168483c84168646ff0a3d48dd5e32431dc and checked against its Git blob hash during builds. The deployment downloads this public asset from GitHub and installs pinned MapLibre and Material Design Icons packages. The account uses read-only household-scoped APIs, with a separate history opt-in. No generic Home Assistant API forwarding. No additional Caddy configuration for existing account routes. Third-party map providers receive tile requests; the hosted service processes location data in memory. Exact browser route matching and address lookup are disabled. Saved places, alert management, individual logins and remote Apple enrollment remain outside this release.
+The portal uses the same card source as ClanRadar 0.12.0, pinned to commit fcf60d168483c84168646ff0a3d48dd5e32431dc and checked against its Git blob hash during builds. The deployment downloads this public asset from GitHub and installs pinned MapLibre and Material Design Icons packages. The account uses read-only household-scoped APIs, with a separate history opt-in. No generic Home Assistant API forwarding. No additional Caddy configuration for existing account routes. Third-party map providers receive tile requests; the hosted service processes location data in memory. Exact browser route matching and address lookup are disabled. Saved places, alert management, individual logins and remote Apple enrollment remain outside this release.
 
 ### 0.10.1 – Larger browser dashboard
 Signed-in desktop view fills the available browser width and provides a definite viewport-relative card height. Compact household header, visible sign-out, and stacked mobile layout. No Home Assistant update required.
@@ -238,3 +238,6 @@ After DNS points clanradar.net and www.clanradar.net to the VPS, run frdeploy, t
 
 ### 0.10.3 – Clean ClanRadar URLs
 ClanRadar uses /account and /admin (including their APIs and assets); the root redirects to /account. Old ClanRadar portal paths redirect to the clean paths. Existing TrailVyu routes and device connection endpoints remain unchanged. Session cookies use the appropriate host-only account path, so sign in again. Run frdeploy and sudo bash deploy/configure-caddy.sh --enable-relay. No HA update needed. The verified shared card is adapted at build time for either portal path.
+
+### 0.10.4 – ClanRadar branding
+ClanRadar is the product name for the web portal and Home Assistant integration. Deploy backend before upgrading HA to 0.12.1. Existing repository URLs, service names and persisted identifiers are intentionally retained for compatibility. New HA setup uses clanradar.net; keep TrailVyu endpoints active for existing devices.

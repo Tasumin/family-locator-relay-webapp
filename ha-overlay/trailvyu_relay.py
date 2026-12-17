@@ -1,4 +1,4 @@
-"""Optional TrailVyu relay client for Family Locator (local overlay)."""
+"""Optional TrailVyu relay client for ClanRadar (local overlay)."""
 import asyncio
 import base64
 import json
