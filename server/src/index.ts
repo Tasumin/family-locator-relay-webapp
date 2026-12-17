@@ -174,6 +174,31 @@ const server=http.createServer(async(req,res)=>{
   if(action==='me'&&req.method==='GET'){
    const auth=householdSession(req);return auth?send(res,200,accountPublic(auth.household)):send(res,401,{error:'Sign in required'});
   }
+  if(action==='locations'&&req.method==='GET'){
+   const auth=householdSession(req);
+   if(!auth)return send(res,401,{error:'Sign in required'});
+   if(req.headers['x-fl-action']!=='1')return send(res,403,{error:'Invalid request'});
+   if(!permit('web-view:'+auth.household.id,12))return send(res,429,{error:'Try again shortly'});
+   const installation=auth.household.installation,peer=installation&&peers.get(installation);
+   if(!peer||peer.ws.readyState!==WebSocket.OPEN)return send(res,503,{error:'Home Assistant is offline'});
+   if(peer.pending.size>=32)return send(res,429,{error:'Connection busy'});
+   const id=randomBytes(16).toString('hex');
+   try{
+    const reply=await new Promise<Reply>((resolve,reject)=>{
+     const timer=setTimeout(()=>{peer.pending.delete(id);reject(Error('Timeout'))},8000);
+     peer.pending.set(id,{resolve,reject,timer});
+     peer.ws.send(JSON.stringify({type:'web_snapshot',id}),err=>{if(err){clearTimeout(timer);peer.pending.delete(id);reject(err)}});
+    });
+    const current=householdSession(req);
+    if(!current||current.household.id!==auth.household.id||current.household.installation!==installation)return send(res,401,{error:'Sign in required'});
+    if(reply.status!==200)return send(res,503,{error:'Update Family Locator to enable web access'});
+    const body=Buffer.from(reply.body,'base64');if(body.length>MAX)throw Error('Response limit');
+    const data=JSON.parse(body.toString('utf8'));if(typeof data.enabled!=='boolean'||!Array.isArray(data.members))throw Error('Invalid response');
+    const num=(v:unknown,min:number,max:number)=>typeof v==='number'&&Number.isFinite(v)&&v>=min&&v<=max?v:null;
+    const members=data.members.slice(0,500).map((m:any)=>({id:String(m.id||'').slice(0,80),name:String(m.name||'').slice(0,80),lat:num(m.lat,-90,90),lon:num(m.lon,-180,180),timestamp:num(m.timestamp,0,4102444800),battery:num(m.battery,0,100),speed_kmh:num(m.speed_kmh,0,500)}));
+    return send(res,200,{enabled:data.enabled,members:data.enabled?members:[]});
+   }catch{return send(res,503,{error:'Family Locator is temporarily unavailable or needs an update'})}
+  }
   if(req.method!=='POST')return send(res,405,{error:'Method not allowed'});
   if(!portalMutation(req))return send(res,403,{error:'Invalid origin'});
   if(!permit('account:'+action,action==='login'||action==='register'?15:60))return send(res,429,{error:'Try again later'});
