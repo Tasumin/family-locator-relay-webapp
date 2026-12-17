@@ -38,7 +38,7 @@
   const sig=JSON.stringify([account,data.history,data.members.map(m=>m.id).sort()]);
   if(sig!==signature){clear();signature=sig;identity=account}
   snapshot=data;
-  if(!card){if(!customElements.get('people-map-card'))throw Error('ClanRadar card could not load');card=document.createElement('people-map-card');card.setConfig({title:'ClanRadar',map_mode:'map',auto_zoom:true,on_person_tap:'trail',hours:24});host().append(card)}
+  if(!card){if(!customElements.get('people-map-card'))throw Error('ClanRadar card could not load');card=document.createElement('people-map-card');card.setConfig({title:'ClanRadar',full_page:true,map_mode:'map',auto_zoom:true,on_person_tap:'trail',hours:24});host().append(card)}
   card.hass={states:states(data),user:{id:'household-viewer',is_admin:false,name:'Household viewer'},config:{components:['family_locator'],unit_system:{length:'mi'}},language:'en',locale:{language:'en'},entities:{},devices:{},services:{},callWS,callApi:async()=>{throw Error('This action is available in Home Assistant')},callService:async()=>{throw Error('This action is available in Home Assistant')}};
  }
  window.familyLocatorPortal={render,clear};

@@ -1,25 +1,28 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ClanRadar · Household</title><style>
 :root{color-scheme:dark}*{box-sizing:border-box}body{font:16px system-ui;background:#101827;color:#e5edf8;margin:0;padding:28px}main{max-width:1500px;margin:auto}h1{font-size:28px}p{color:#a7b6cc;line-height:1.5}section{background:#192538;border:1px solid #34445c;padding:22px;border-radius:14px;margin:16px 0}label{display:block;margin:14px 0 6px}input,button{font:inherit;padding:12px;border:1px solid #52657d;border-radius:7px;background:#101827;color:inherit;width:100%}button{cursor:pointer;margin-top:14px;background:#315477}button.secondary{background:#101827}button:disabled{opacity:.5}code{display:block;overflow-wrap:anywhere;padding:15px;background:#101827;user-select:all}a{color:#a5cfff}[hidden]{display:none!important}#message{min-height:24px;color:#f0ba75}
-body.signed main>section#home{padding:8px;background:transparent;border:none}body.signed{padding:12px}people-map-card{display:block;width:100%;min-height:500px}#guest{max-width:520px;margin:16px auto}#logout{width:auto;float:right;margin-top:4px}#viewStatus{margin:6px 0}#dashboard{clear:both}
-
-/* The shared card needs a definite height, not just a minimum height. */
-body.signed{padding:10px 14px}
-body.signed main{max-width:none;display:flex;flex-direction:column;min-height:calc(100vh - 20px);min-height:calc(100dvh - 20px)}
+#guest{max-width:520px;margin:16px auto} 
+body.signed{padding:0;background:#070d18}
+body.signed main{max-width:none;width:100%;margin:0;min-height:100vh;min-height:100dvh;display:flex;flex-direction:column}
 body.signed main>h1,body.signed main>p{display:none}
-body.signed main>p#message:not(:empty){display:block;min-height:0;margin:0 0 6px}
-body.signed #home{display:flex;flex-direction:column;flex:1;min-height:0;margin:0;padding:0}
-.household-bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:8px}
-.household-bar h2{font-size:19px;margin:0}
-.household-bar #connection{font-size:13px;margin:0}
-.household-bar #logout{float:none;margin:0 0 0 auto;width:auto;padding:7px 14px;font-size:13px}
-#viewStatus{font-size:12px;margin:0 0 6px}
-#dashboard{clear:none}
-body.signed people-map-card{height:calc(100vh - 100px);height:calc(100dvh - 100px);min-height:420px}
-@media(max-width:700px){body.signed{padding:6px}body.signed main{min-height:0}.household-bar{gap:6px 10px}.household-bar h2{font-size:17px}body.signed people-map-card{height:auto;min-height:0}}
+body.signed main>p#message:not(:empty){display:block;min-height:0;margin:0;padding:8px 14px}
+body.signed main>section#home{min-width:0;width:100%;margin:0;padding:0;background:transparent;border:none;border-radius:0}
+.household-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px;background:#101827;border-bottom:1px solid #25384d}
+.household-bar h2{font-size:18px;margin:0;min-width:0;overflow-wrap:anywhere}
+.household-bar #connection{font-size:12px;margin:0}
+.household-bar #logout{margin:0 0 0 auto;width:auto;padding:8px 12px;font-size:13px;min-height:36px}
+#pairArea{padding:0 14px}
+#pairArea[hidden]{display:none!important}
+#viewStatus{font-size:12px;margin:0;padding:6px 14px;color:#a7b6cc}
+#view,#dashboard{width:100%;min-width:0}
+#dashboard{--clanradar-page-height:calc(100dvh - 84px)}
+people-map-card{display:block;width:100%;min-width:0}
+@media(max-width:780px){body:not(.signed){padding:16px} .household-bar{padding:8px 10px;gap:6px 10px}.household-bar h2{font-size:16px}.household-bar #connection{order:3;flex-basis:100%}.household-bar #logout{min-height:40px}#viewStatus{padding:5px 10px} }
 </style><main><h1>ClanRadar</h1><p>Your household, your connection. View your family from any browser.</p><p id="message" role="status"></p>
 <section id="guest"><h2 id="heading">Sign in</h2><form id="auth"><div id="registerFields" hidden><label for="name">Household name</label><input id="name" maxlength="80" autocomplete="organization"></div><label for="email">Email</label><input type="email" id="email" required autocomplete="email"><label for="password">Password</label><input type="password" id="password" required minlength="12" maxlength="128" autocomplete="current-password"><button id="submit">Sign in</button></form><button class="secondary" id="toggle">Create a household account</button></section>
 <section id="home" hidden><div class="household-bar"><h2 id="household"></h2><p id="connection"></p><button class="secondary" id="logout">Sign out</button></div><div id="pairArea"><button id="pair">Connect Home Assistant</button><div id="codeArea" hidden><p>In Home Assistant, add ClanRadar and choose Connect an existing household, or open its existing Configure screen. Paste this one-time pairing code.</p><code id="code"></code><p>Expires in 10 minutes. A new code invalidates the previous one.</p></div></div><div id="view" hidden><p id="viewStatus" role="status"></p><div id="dashboard"></div></div></section><p>Location history stays in Home Assistant. The web view shows only members explicitly enabled by your household administrator.</p></main><script src="/relay/account/assets/icons.js"></script><script src="/relay/account/assets/family-locator.js"></script><script src="/relay/account/assets/adapter.js"></script><script>
-const $=id=>document.getElementById(id);let register=false;const api='/relay/account/api/';
+const $=id=>document.getElementById(id);let register=false;
+function sizeDashboard(){const el=$('dashboard');if(!el||!el.getClientRects().length)return;const top=Math.max(0,el.getBoundingClientRect().top+window.scrollY);el.style.setProperty('--clanradar-page-height',Math.max(340,(window.visualViewport?.height||window.innerHeight)-top)+'px')}
+window.addEventListener('resize',sizeDashboard);window.visualViewport?.addEventListener('resize',sizeDashboard);new ResizeObserver(sizeDashboard).observe($('home'));const api='/relay/account/api/';
 async function call(action,data){const r=await fetch(api+action,data===undefined?{cache:'no-store',headers:{'X-FL-Action':'1'}}:{method:'POST',headers:{'Content-Type':'application/json','X-FL-Action':'1'},body:JSON.stringify(data),cache:'no-store'});const x=await r.json();if(!r.ok)throw Error(x.error||'Request failed');return x}
 let currentHome=null,loading=false,epoch=0;
 function show(h){if(currentHome&&currentHome.id!==h.id){epoch++;clearView('Switching household')}currentHome=h;document.body.classList.add('signed');$('guest').hidden=true;$('home').hidden=false;$('household').textContent=h.name;$('connection').textContent=h.installation?(h.connected?'Home Assistant connected':'Home Assistant paired · offline'):'No Home Assistant paired';$('pairArea').hidden=!!h.installation;$('view').hidden=!h.installation;if(h.installation){$('code').textContent='';$('codeArea').hidden=true}else clearView('No household connection')}
@@ -33,7 +36,7 @@ async function loadLocations(){
  try{const data=await call('card');if(version===epoch&&currentHome){
   $('viewStatus').textContent=data.enabled?'Updated '+new Date().toLocaleTimeString():'Web access is disabled. Ask your household administrator to enable members in ClanRadar tracking settings.';
   if(!window.familyLocatorPortal)throw Error('Dashboard assets unavailable');
-  if(data.enabled)window.familyLocatorPortal.render(data,currentHome.id);else window.familyLocatorPortal.clear();
+  if(data.enabled){sizeDashboard();window.familyLocatorPortal.render(data,currentHome.id);}else window.familyLocatorPortal.clear();
  }}
  catch(e){if(version===epoch)clearView(e.message)}finally{loading=false}
 }

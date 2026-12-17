@@ -241,3 +241,6 @@ ClanRadar uses /account and /admin (including their APIs and assets); the root r
 
 ### 0.10.4 – ClanRadar branding
 ClanRadar is the product name for the web portal and Home Assistant integration. Deploy backend before upgrading HA to 0.12.1. Existing repository URLs, service names and persisted identifiers are intentionally retained for compatibility. New HA setup uses clanradar.net; keep TrailVyu endpoints active for existing devices.
+
+### 0.10.5 – Responsive full-page dashboard
+Uses the ClanRadar 2.21.2 shared card with explicit full-page layout. Desktop map fills the available viewport; narrow screens stack the member list beneath a taller map. Both legacy and ClanRadar account URLs remain supported. Deploy with frdeploy; no Caddy change needed.
