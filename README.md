@@ -229,3 +229,6 @@ Sign in at /relay/account to view explicitly authorized members (HA 0.11.6+). De
 
 ## Shared browser dashboard (0.10.0)
 The portal uses the same card source as Family Locator 0.12.0, pinned to commit fcf60d168483c84168646ff0a3d48dd5e32431dc and checked against its Git blob hash during builds. The deployment downloads this public asset from GitHub and installs pinned MapLibre and Material Design Icons packages. The account uses read-only household-scoped APIs, with a separate history opt-in. No generic Home Assistant API forwarding. No additional Caddy configuration for existing account routes. Third-party map providers receive tile requests; the hosted service processes location data in memory. Exact browser route matching and address lookup are disabled. Saved places, alert management, individual logins and remote Apple enrollment remain outside this release.
+
+### 0.10.1 – Larger browser dashboard
+Signed-in desktop view fills the available browser width and provides a definite viewport-relative card height. Compact household header, visible sign-out, and stacked mobile layout. No Home Assistant update required.
