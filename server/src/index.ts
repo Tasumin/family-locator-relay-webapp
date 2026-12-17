@@ -165,6 +165,36 @@ const server=http.createServer(async(req,res)=>{
   }
   return send(res,404,{error:'Not found'});
  }
+ if(u.pathname==='/v1/households'&&req.method==='POST'){
+  if(!statePath)return send(res,503,{error:'Enrollment disabled'});
+  if(!permit('ha-register',15))return send(res,429,{error:'Try again later'});
+  if(!String(req.headers['content-type']||'').startsWith('application/json'))return send(res,415,{error:'JSON required'});
+  const x=await accountJSON(req);
+  const uid=typeof x.uid==='string'?x.uid:'',secret=typeof x.secret==='string'?x.secret:'';
+  const name=typeof x.name==='string'?x.name.trim():'',email=typeof x.email==='string'?x.email.trim().toLowerCase():'',password=typeof x.password==='string'?x.password:'',invite=typeof x.invite==='string'?x.invite.trim().toLowerCase():'';
+  if(!/^[a-f0-9]{32}$/.test(uid)||!/^[a-f0-9]{64}$/.test(secret))return send(res,400,{error:'Invalid setup identity'});
+  if(!name||name.length>80||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.length>254||password.length<12||password.length>128)return send(res,400,{error:'Invalid household details'});
+  const proof=digest(secret);
+  function existing(){
+   const identity=managed.identities?.[uid];if(!identity)return false;
+   const household=Object.values(managed.households||{}).find(h=>h.installation===identity.installation);
+   if(!equal(identity.proof,proof)||!equal(managed.tokens[identity.installation]||'',proof)||household?.email!==email){send(res,409,{error:'Installation already linked'});return true}
+   send(res,200,{installation_id:identity.installation,tunnel_token:secret});return true;
+  }
+  if(existing())return;
+  if(!/^[a-f0-9]{64}$/.test(invite)||!(managed.invites?.[digest(invite)]!>Date.now()))return send(res,400,{error:'Invalid or expired invitation'});
+  if(Object.keys(managed.households||{}).length>=1000||Object.keys(managed.tokens).length>=1000)return send(res,409,{error:'Account limit'});
+  const salt=randomBytes(16).toString('hex'),passwordHash=await hashPassword(password,salt);
+  // Recheck after asynchronous hashing so simultaneous retries cannot create duplicates.
+  if(existing())return;
+  if(!(managed.invites?.[digest(invite)]!>Date.now())||Object.values(managed.households||{}).some(h=>h.email===email)||Object.keys(managed.households||{}).length>=1000||Object.keys(managed.tokens).length>=1000)return send(res,409,{error:'Registration unavailable'});
+  const id='home-'+randomBytes(12).toString('hex'),installation='ha-'+randomBytes(12).toString('hex');
+  const household:Household={id,name,email,salt,password:passwordHash,installation};
+  const invites={...managed.invites};delete invites[digest(invite)];
+  persist({...managed,invites,households:{...managed.households,[id]:household},tokens:{...managed.tokens,[installation]:proof},identities:{...managed.identities,[uid]:{installation,proof}}});
+  credentials.set(installation,proof);log({event:'household_created',level:'info',installation});log({event:'household_paired',level:'info',installation});
+  return send(res,201,{installation_id:installation,tunnel_token:secret});
+ }
  if(u.pathname==='/v1/pair'&&req.method==='POST'){
   if(!statePath)return send(res,503,{error:'Enrollment disabled'});
   if(!permit('pair-exchange',60))return send(res,429,{error:'Try again later'});
