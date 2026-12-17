@@ -44,6 +44,10 @@ if(statePath&&Object.values(managed.households||{}).some(h=>!h.created)){
 }
 const sessions=new Map<string,{household:string;expires:number}>();
 const portalOrigin='https://trailvyu.com';
+const portalOrigins=new Set([portalOrigin,'https://clanradar.net']);
+function allowedPortalOrigin(req:IncomingMessage){const origin=req.headers.origin;const host=req.headers.host;return typeof origin==='string'&&portalOrigins.has(origin)&&origin==='https://'+host;}
+// Direct loopback tests and legacy local administration use the original origin.
+function portalOriginOK(req:IncomingMessage){return allowedPortalOrigin(req)||((req.headers.host||'').match(/^(?:127\.0\.0\.1|localhost):\d+$/)&&req.headers.origin===portalOrigin);}
 const accountPage=readFileSync(new URL('../public/account.html',import.meta.url));
 const cardAssets:Record<string,{path:string;type:string}>={
  'family-locator.js':{path:'../public/card/family-locator.js',type:'application/javascript'},
@@ -145,7 +149,7 @@ async function accountJSON(req:IncomingMessage){
  const b=await read(req);if(b.length>4096)throw Error('Account body limit');
  const x=JSON.parse(b.toString('utf8'));if(!x||typeof x!=='object'||Array.isArray(x))throw Error('Invalid body');return x;
 }
-function portalMutation(req:IncomingMessage){return req.headers.origin===portalOrigin&&req.headers['x-fl-action']==='1'&&String(req.headers['content-type']||'').startsWith('application/json')}
+function portalMutation(req:IncomingMessage){return portalOriginOK(req)&&req.headers['x-fl-action']==='1'&&String(req.headers['content-type']||'').startsWith('application/json')}
 function accountPublic(h:Household){return {id:h.id,name:h.name,email:h.email,installation:h.installation,connected:!!h.installation&&peers.has(h.installation)}}
 const DAY=86400000;
 function householdAdmin(h:Household){
@@ -175,7 +179,7 @@ const server=http.createServer(async(req,res)=>{
  }
  if(u.pathname==='/admin/api/account-invites'&&req.method==='POST'){
   if(!statePath)return send(res,503,{error:'Enrollment disabled'});
-  if(req.headers.origin!==portalOrigin||req.headers['x-relay-admin']!=='create-account-invite')return send(res,403,{error:'Invalid origin'});
+  if(!portalOriginOK(req)||req.headers['x-relay-admin']!=='create-account-invite')return send(res,403,{error:'Invalid origin'});
   const invites=Object.fromEntries(Object.entries(managed.invites||{}).filter(([,v])=>v>Date.now()));
   if(Object.keys(invites).length>=100)return send(res,409,{error:'Invite limit'});
   const code=randomSecret();invites[digest(code)]=Date.now()+86400000;persist({...managed,invites});
@@ -350,7 +354,7 @@ const server=http.createServer(async(req,res)=>{
  const removeHousehold=/^\/admin\/api\/households\/(home-[a-f0-9]{24})$/.exec(u.pathname);
  if(removeHousehold&&req.method==='DELETE'){
   if(!statePath)return send(res,503,{error:'Managed enrollment disabled'});
-  if(req.headers.origin!==portalOrigin||req.headers['x-relay-admin']!=='delete-household')return send(res,403,{error:'Invalid origin'});
+  if(!portalOriginOK(req)||req.headers['x-relay-admin']!=='delete-household')return send(res,403,{error:'Invalid origin'});
   const id=removeHousehold[1],h=managed.households?.[id];
   if(!h)return send(res,404,{error:'Household not found'});
   const x=await accountJSON(req);
@@ -382,7 +386,7 @@ const server=http.createServer(async(req,res)=>{
  if(u.pathname==='/admin/api/webhooks'&&req.method==='GET')return send(res,200,{webhooks:[...routes].map(([hook,installation])=>({hook:mask(hook),installation,type:hook.startsWith('fljoin_')?'Invitation':'Location',connected:peers.has(installation),traffic:hookStats.get(hook)??null}))});
  if(u.pathname==='/admin/api/installations'&&req.method==='POST'){
   if(!statePath)return send(res,503,{error:'Enrollment disabled'});
-  if(req.headers['x-relay-admin']!=='create-installation'||!['https://trailvyu.com','https://www.trailvyu.com','http://localhost:18080','http://127.0.0.1:18080'].includes(req.headers.origin||''))return send(res,403,{error:'Invalid origin'});
+  if(req.headers['x-relay-admin']!=='create-installation'||!['https://trailvyu.com','https://www.trailvyu.com','https://clanradar.net','http://localhost:18080','http://127.0.0.1:18080'].includes(req.headers.origin||''))return send(res,403,{error:'Invalid origin'});
   if(Object.keys(managed.tokens).length>=1000)return send(res,409,{error:'Installation limit'});
   const id='ha-'+randomBytes(12).toString('hex'),token=randomBytes(32).toString('hex'),hash=digest(token);
   persist({tokens:{...managed.tokens,[id]:hash},routes:managed.routes});credentials.set(id,hash);log({event:'installation_created',level:'info',installation:id});

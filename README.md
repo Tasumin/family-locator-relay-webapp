@@ -232,3 +232,6 @@ The portal uses the same card source as Family Locator 0.12.0, pinned to commit 
 
 ### 0.10.1 – Larger browser dashboard
 Signed-in desktop view fills the available browser width and provides a definite viewport-relative card height. Compact household header, visible sign-out, and stacked mobile layout. No Home Assistant update required.
+
+### 0.10.2 – Dual-domain hosting
+After DNS points clanradar.net and www.clanradar.net to the VPS, run frdeploy, then sudo bash deploy/configure-caddy.sh --enable-relay from the checkout. The managed ClanRadar site is separate from TrailVyu; apex redirects to /relay/account, www redirects to apex, and the same protected admin, account, webhook and connection endpoints are available. Existing TrailVyu routes remain unchanged. Account cookies are host-only, so sign in again on the new domain. Browser mutations accept the canonical origin of either domain. Existing phone URLs and HA connections are unchanged. No HA update needed. Caddy validates configuration and backs up before reload. Do not run before DNS is ready.

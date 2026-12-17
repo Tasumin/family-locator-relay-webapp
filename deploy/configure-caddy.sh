@@ -38,5 +38,6 @@ if ! systemctl reload caddy; then
   exit 1
 fi
 echo "Caddy configured. Backup: $backup"
-echo 'Admin: https://trailvyu.com/relay/admin (username admin)'
+echo 'Admin: https://trailvyu.com/relay/admin or https://clanradar.net/relay/admin (username admin)'
+echo 'Household portal: https://clanradar.net/'
 if [[ "$ENABLE_RELAY" == 1 ]]; then echo 'Native webhook and tunnel paths enabled for registered installations (pilot).'; else echo 'Public tunnel and webhook paths remain blocked.'; fi

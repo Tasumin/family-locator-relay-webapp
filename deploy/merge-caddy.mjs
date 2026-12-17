@@ -68,4 +68,26 @@ if(body.includes(begin)||body.includes(finish)){
  if([...body.matchAll(proxy)].length!==1||/\/relay\b|^\s*(handle|route|import)\b/m.test(body))throw Error('Unexpected existing routing; refusing automatic edit');
  updated=body.replace(proxy,()=>block);
 }
-writeFileSync(dest,original.slice(0,from)+updated+original.slice(closing.index));
+let output=original.slice(0,from)+updated+original.slice(closing.index);
+const clanBegin='# BEGIN CLANRADAR MANAGED SITE',clanEnd='# END CLANRADAR MANAGED SITE';
+const clanSite=[
+ clanBegin,
+ 'www.clanradar.net {',
+ '    redir https://clanradar.net{uri} 308',
+ '}',
+ 'clanradar.net {',
+ ...block.split('\n').slice(1,-1).map(line=>line==='        reverse_proxy 127.0.0.1:3000'?'        respond 404':line),
+ '}',
+ clanEnd
+].join('\n').replace('    handle /relay {\n        redir /relay/admin 302\n    }','    handle /relay {\n        redir /relay/account 302\n    }\n    handle / {\n        redir /relay/account 302\n    }');
+const ci=output.indexOf(clanBegin),cj=output.indexOf(clanEnd);
+if(ci>=0||cj>=0){
+ if(ci<0||cj<ci||output.indexOf(clanBegin,ci+1)>=0||output.indexOf(clanEnd,cj+1)>=0)throw Error('Invalid ClanRadar managed markers');
+ const outside=output.slice(0,ci)+output.slice(cj+clanEnd.length);
+ if(/^\s*(?:[^\n#]*\s)?(?:www\.)?clanradar\.net(?:[\s,:{]|$)/m.test(outside))throw Error('Existing unmanaged ClanRadar configuration; refusing automatic edit');
+ output=output.slice(0,ci)+clanSite+output.slice(cj+clanEnd.length);
+}else{
+ if(/^[^\n#]*\bclanradar\.net\b[^\n]*\{/m.test(output))throw Error('Existing unmanaged ClanRadar site; refusing automatic edit');
+ output=output.trimEnd()+'\n\n'+clanSite+'\n';
+}
+writeFileSync(dest,output);
