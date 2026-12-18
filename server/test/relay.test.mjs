@@ -15,7 +15,7 @@ function waitForRelay(proc){
 }
 test('relay auth, isolation and round trip',async()=>{
  const port=19092,token='a'.repeat(64),hook='b'.repeat(48),base='http://127.0.0.1:'+port,invite='fljoin_'+'d'.repeat(24);
- const proc=spawn(process.execPath,['dist/index.js'],{env:{...process.env,PORT:String(port),RELAY_PHONE_RATE_LIMIT:'1200',INSTALLATIONS:JSON.stringify({one:token,two:'c'.repeat(64)}),WEBHOOK_ROUTES:JSON.stringify({[hook]:'one',[invite]:'one'})}});
+ const proc=spawn(process.execPath,['dist/index.js'],{env:{...process.env,PORT:String(port),RELAY_PHONE_RATE_LIMIT:'1200',RELAY_REQUIRE_PHONE_ENCRYPTION:'0',INSTALLATIONS:JSON.stringify({one:token,two:'c'.repeat(64)}),WEBHOOK_ROUTES:JSON.stringify({[hook]:'one',[invite]:'one'})}});
  let ws;
  try{
  await waitForRelay(proc);
@@ -63,7 +63,7 @@ test('relay auth, isolation and round trip',async()=>{
 
 test('phone rate limit is configurable, independent per webhook, and does not raise the invitation limit',async()=>{
  const port=19147,token='a'.repeat(64),first='b'.repeat(48),second='c'.repeat(48),invite='fljoin_'+'d'.repeat(24),base='http://127.0.0.1:'+port;
- const proc=spawn(process.execPath,['dist/index.js'],{env:{...process.env,PORT:String(port),RELAY_PHONE_RATE_LIMIT:'3',INSTALLATIONS:JSON.stringify({one:token}),WEBHOOK_ROUTES:JSON.stringify({[first]:'one',[second]:'one',[invite]:'one'})}});
+ const proc=spawn(process.execPath,['dist/index.js'],{env:{...process.env,PORT:String(port),RELAY_PHONE_RATE_LIMIT:'3',RELAY_REQUIRE_PHONE_ENCRYPTION:'0',INSTALLATIONS:JSON.stringify({one:token}),WEBHOOK_ROUTES:JSON.stringify({[first]:'one',[second]:'one',[invite]:'one'})}});
  let ws;
  try{
   await waitForRelay(proc);
@@ -76,5 +76,31 @@ test('phone rate limit is configurable, independent per webhook, and does not ra
   const independent=await post(second);assert.equal(independent.status,200);await independent.text();
   for(let i=0;i<120;i++){const res=await fetch(base+'/api/webhook/'+invite);assert.equal(res.status,200);await res.text()}
   const invitationLimited=await fetch(base+'/api/webhook/'+invite);assert.equal(invitationLimited.status,429);await invitationLimited.text();
+ }finally{ws?.terminate();proc.kill();await once(proc,'exit')}
+});
+
+
+test('opt-in relay ingress encryption rejects plaintext and mixed batches, preserves invitation and legacy non-phone routes',async()=>{
+ const port=19148,token='a'.repeat(64),hook='b'.repeat(48),invite='fljoin_'+'d'.repeat(24),legacy='legacy_webhook_123456',base='http://127.0.0.1:'+port;
+ const proc=spawn(process.execPath,['dist/index.js'],{env:{...process.env,PORT:String(port),RELAY_REQUIRE_PHONE_ENCRYPTION:'1',RELAY_PHONE_RATE_LIMIT:'1200',INSTALLATIONS:JSON.stringify({one:token}),WEBHOOK_ROUTES:JSON.stringify({[hook]:'one',[invite]:'one',[legacy]:'one'})}});
+ let ws,forwarded=0;
+ try{
+  await waitForRelay(proc);
+  ws=new WebSocket(base.replace('http','ws')+'/v1/connect/one',{headers:{Authorization:'Bearer '+token}});
+  await once(ws,'open');
+  ws.on('message',buf=>{forwarded++;const msg=JSON.parse(buf);ws.send(JSON.stringify({id:msg.id,status:200,body:msg.body,content_type:'application/json'}))});
+  const post=(path,body)=>fetch(base+path,{method:'POST',body:typeof body==='string'?body:JSON.stringify(body)});
+  const path='/api/webhook/'+hook,encrypted={_type:'encrypted',data:'ciphertext'};
+  for(const value of [{_type:'location',lat:10},[encrypted,{_type:'location'}],[],{_type:'encrypted',data:''},{_type:'encrypted',data:1},'not json']){
+   const res=await post(path,value);assert.equal(res.status,400);assert.match((await res.json()).error,/Encrypted phone report required/);
+  }
+  assert.equal((await post('/relay/one/api/webhook/'+hook,{_type:'location'})).status,400);
+  assert.equal(forwarded,0);
+  for(const value of [encrypted,[encrypted,encrypted]]){
+   const res=await post(path,value);assert.equal(res.status,200);assert.deepEqual(await res.json(),value);
+  }
+  assert.equal((await fetch(base+'/api/webhook/'+invite)).status,200);
+  assert.equal((await post('/api/webhook/'+legacy,{test:true})).status,200);
+  assert.equal(forwarded,4);
  }finally{ws?.terminate();proc.kill();await once(proc,'exit')}
 });

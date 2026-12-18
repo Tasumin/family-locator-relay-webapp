@@ -1,6 +1,6 @@
 # ClanRadar Relay Webapp
 
-**Version 0.6.0 · Native Linux deployment · Node.js / TypeScript**
+**Version 0.10.8 · Native Linux deployment · Node.js / TypeScript**
 
 A standalone reverse tunnel relay for ClanRadar and Home Assistant. Caddy provides the planned public HTTPS/WSS entry point at `https://trailvyu.com/relay`. Home Assistant connects outbound, so no inbound ports are needed on the home router.
 
@@ -250,3 +250,8 @@ The root of clanradar.net now serves a static coming-soon page with household si
 
 ### 0.10.7 – Offline upload bursts
 Native location webhook rate limit defaults to 1,200 requests per minute per registered webhook (normally one per phone), using a fixed 60-second window. This accommodates queued OwnTracks reports after connectivity returns. To override, add `RELAY_PHONE_RATE_LIMIT=1200` to `.env.vps` (allowed 1–12,000) and run `frdeploy`. Direct Node deployments may set the same environment variable. Rate-limit responses include `Retry-After` in seconds. Invitation limits (120/minute), account limits, global WebSocket upgrades (300/minute), and the shared 32 in-flight webhook requests per HA tunnel remain unchanged. No HA or Caddy update is required. The relay still forwards encrypted payloads unchanged; it does not store a location backlog.
+
+### 0.10.8 – ClanRadar 0.12.11 browser compatibility
+The shared card is pinned to ClanRadar card 2.21.9 and verified by blob hash. Hosted viewers get speed-coloured recorded trips, stop duration and phone status, and the HA privacy-mode setting. Missing privacy metadata defaults to private mode. The browser remains read-only, with no private server URLs, precise road/address lookups, custom-home or Travel Mode controls; baseline map tiles still use the existing map providers. Existing per-member and history opt-ins are unchanged.
+
+Optional ingress protection: once all hosted phones have been re-enrolled with encrypted OwnTracks setup links, set `RELAY_REQUIRE_PHONE_ENCRYPTION=1` in `.env.vps` and run `frdeploy`. The relay rejects plaintext, malformed or mixed encrypted/plaintext reports on registered 48-character phone webhook routes before forwarding; invitation pages and other legacy routes are unchanged. This validates envelope shape only; HA still authenticates and decrypts the data. Defaults to 0 for migration compatibility. Set it back to 0 and redeploy if a legacy phone needs to be migrated. No Caddy changes are required. Browser snapshots remain readable by the hosted service, not end-to-end encrypted.

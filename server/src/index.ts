@@ -3,6 +3,16 @@ import {randomBytes,timingSafeEqual,createHash,scrypt} from 'node:crypto';
 import {readFileSync,writeFileSync,renameSync,existsSync} from 'node:fs';
 import {WebSocketServer,WebSocket} from 'ws';
 const MAX=65536;
+// Opt-in during migration: only known phone webhook routes require encrypted envelopes.
+const requireEncryptionText=process.env.RELAY_REQUIRE_PHONE_ENCRYPTION??'0';
+if(!['0','1'].includes(requireEncryptionText))throw Error('Invalid RELAY_REQUIRE_PHONE_ENCRYPTION (expected 0 or 1)');
+const requirePhoneEncryption=requireEncryptionText==='1';
+function encryptedPhoneBody(body:Buffer){
+ try{
+  const parsed=JSON.parse(body.toString('utf8')),messages=Array.isArray(parsed)?parsed:[parsed];
+  return messages.length>0&&messages.every(m=>m&&typeof m==='object'&&!Array.isArray(m)&&m._type==='encrypted'&&typeof m.data==='string'&&m.data.length>0);
+ }catch{return false}
+}
 // Location uploads can arrive in bursts after mobile connectivity returns.
 const phoneLimitText=process.env.RELAY_PHONE_RATE_LIMIT??'1200';
 const phoneRateLimit=Number(phoneLimitText);
@@ -235,8 +245,8 @@ const server=http.createServer(async(req,res)=>{
      if(typeof data.enabled!=='boolean'||!Array.isArray(data.members))throw Error('Invalid response');
      const num=(v:unknown,min:number,max:number)=>typeof v==='number'&&Number.isFinite(v)&&v>=min&&v<=max?v:null;
      const str=(v:unknown)=>typeof v==='string'?v.slice(0,80):null;
-     const members=data.members.slice(0,500).map((m:any)=>({id:str(m.id),name:str(m.name),tid:str(m.tid),kid:m.kid===true,status:str(m.status),motion:str(m.motion),mode:str(m.mode),connected:m.connected===true,platform:str(m.platform),source:str(m.source),source_kind:str(m.source_kind),lat:num(m.lat,-90,90),lon:num(m.lon,-180,180),timestamp:num(m.timestamp,0,4102444800),accuracy:num(m.accuracy,0,100000),battery:num(m.battery,0,100),charging:m.charging===true,speed_kmh:num(m.speed_kmh,0,500),heading:num(m.heading,0,360),checked:num(m.checked,0,4102444800)}));
-     return send(res,200,{enabled:data.enabled,history:data.history===true,speeding_mph:num(data.speeding_mph,0,200),members:data.enabled?members:[]});
+     const members=data.members.slice(0,500).map((m:any)=>({id:str(m.id),name:str(m.name),tid:str(m.tid),kid:m.kid===true,status:str(m.status),motion:str(m.motion),since:Number.isInteger(m.since)?num(m.since,0,4102444800):null,quiet:['no_signal','phone_dead'].includes(m.quiet)?m.quiet:null,mode:str(m.mode),connected:m.connected===true,platform:str(m.platform),source:str(m.source),source_kind:str(m.source_kind),lat:num(m.lat,-90,90),lon:num(m.lon,-180,180),timestamp:num(m.timestamp,0,4102444800),accuracy:num(m.accuracy,0,100000),battery:num(m.battery,0,100),charging:m.charging===true,speed_kmh:num(m.speed_kmh,0,500),heading:num(m.heading,0,360),checked:num(m.checked,0,4102444800)}));
+     return send(res,200,{enabled:data.enabled,history:data.history===true,private_mode:data.private_mode!==false,speeding_mph:num(data.speeding_mph,0,200),members:data.enabled?members:[]});
     }
     if(action==='track'&&(!Array.isArray(data.fields)||!Array.isArray(data.points)||data.points.length>400))throw Error('Invalid history');
     if(action==='driving'&&!Array.isArray(data.weeks))throw Error('Invalid report');
@@ -423,6 +433,9 @@ const server=http.createServer(async(req,res)=>{
  let body:Buffer;try{body=await read(req)}catch{return send(res,413,{error:'Body too large'})}
  if(peer.pending.size>=32){trace?.reason('Tunnel busy');return send(res,429,{error:'Busy'})}
  trace?.body(body);
+ if(requirePhoneEncryption&&owner===installation&&/^[a-f0-9]{48}$/.test(hook)&&['POST','PUT'].includes(req.method||'')&&!encryptedPhoneBody(body)){
+  trace?.reason('Encrypted phone report required');return send(res,400,{error:'Encrypted phone report required'})
+ }
  requests++;
  const id=randomBytes(16).toString('hex');
  try{

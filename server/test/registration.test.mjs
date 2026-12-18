@@ -49,9 +49,15 @@ test('direct HA registration is retry safe and does not duplicate accounts',asyn
   assert.equal(view.status,200);const snapshot=await view.json();assert.equal(snapshot.members[0].lat,10);assert.ok(!JSON.stringify(snapshot).includes('hidden'));
   assert.equal((await fetch(base+'/relay/account/api/card',{headers:{'X-FL-Action':'1'}})).status,401);
   assert.equal((await fetch(base+'/relay/account/api/track?member=a&start=0',{headers:{Cookie:cookie}})).status,403);
-  ws.on('message',buf=>{const msg=JSON.parse(buf);if(msg.type==='web_card')ws.send(JSON.stringify({id:msg.id,status:200,content_type:'application/json',body:Buffer.from(JSON.stringify({enabled:true,history:false,members:[{id:'a',name:'Test',lat:10,lon:20,secret:'hidden'}]})).toString('base64')}));if(msg.type==='web_track')ws.send(JSON.stringify({id:msg.id,status:403,content_type:'application/json',body:Buffer.from(JSON.stringify({error:'History disabled'})).toString('base64')}))});
+  let cardPayload={enabled:true,history:false,private_mode:false,members:[{id:'a',name:'Test',lat:10,lon:20,since:1700000000,quiet:'no_signal',checked:1700000001,speed_kmh:65,secret:'hidden',home_zone:'secret-zone'},{id:'b',since:-1,quiet:'unsupported'}]};
+  ws.on('message',buf=>{const msg=JSON.parse(buf);if(msg.type==='web_card')ws.send(JSON.stringify({id:msg.id,status:200,content_type:'application/json',body:Buffer.from(JSON.stringify(cardPayload)).toString('base64')}));if(msg.type==='web_track')ws.send(JSON.stringify({id:msg.id,status:403,content_type:'application/json',body:Buffer.from(JSON.stringify({error:'History disabled'})).toString('base64')}))});
   const cardResponse=await fetch(base+'/relay/account/api/card',{headers:{Cookie:cookie,'X-FL-Action':'1'}});
   assert.equal(cardResponse.status,200);const card=await cardResponse.json();assert.equal(card.history,false);assert.ok(!JSON.stringify(card).includes('hidden'));
+  assert.equal(card.private_mode,false);assert.equal(card.members[0].since,1700000000);assert.equal(card.members[0].quiet,'no_signal');assert.equal(card.members[0].speed_kmh,65);assert.equal(card.members[0].checked,1700000001);assert.equal(card.members[1].since,null);assert.equal(card.members[1].quiet,null);
+  assert.ok(!JSON.stringify(card).includes('secret-zone'));
+  delete cardPayload.private_mode;delete cardPayload.members[0].quiet;delete cardPayload.members[0].since;
+  const legacy=await (await fetch(base+'/relay/account/api/card',{headers:{Cookie:cookie,'X-FL-Action':'1'}})).json();
+  assert.equal(legacy.private_mode,true);assert.equal(legacy.members[0].since,null);assert.equal(legacy.members[0].quiet,null);
   assert.equal((await fetch(base+'/relay/account/api/track?member=a&start=0',{headers:{Cookie:cookie,'X-FL-Action':'1'}})).status,403);
   const clanHeaders={Host:'clanradar.net',Origin:'https://clanradar.net','X-FL-Action':'1','Content-Type':'application/json'};
   const clanLogin=await virtualFetch(base+'/account/api/login',{method:'POST',headers:clanHeaders,body:JSON.stringify({email:input.email,password:input.password})});

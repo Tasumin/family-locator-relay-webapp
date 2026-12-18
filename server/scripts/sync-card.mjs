@@ -2,7 +2,7 @@
 import {createHash} from 'node:crypto';
 import {mkdirSync,writeFileSync} from 'node:fs';
 import * as mdi from '@mdi/js';
-const ref='53670accd59d27fc148e1a94458c09143368e29c',expected='662b7fe5894fee8d0cca4945feb3ededa2871493';
+const ref='9ff47bf574fa47e7f40912f732f04e7406afd783',expected='43ed706d9f85451159f43ea483b3b763d7686206';
 const url='https://raw.githubusercontent.com/Tasumin/family-locator/'+ref+'/custom_components/family_locator/frontend/family-locator.js';
 const response=await fetch(url,{signal:AbortSignal.timeout(30000)});
 if(!response.ok)throw Error('Cannot download pinned dashboard: '+response.status);

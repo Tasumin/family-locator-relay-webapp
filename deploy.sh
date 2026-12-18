@@ -28,6 +28,10 @@ PORT="$(sed -n 's/^RELAY_PORT=//p' .env.vps)"
 PHONE_RATE_LIMIT="$(sed -n 's/^RELAY_PHONE_RATE_LIMIT=//p' .env.vps)"
 PHONE_RATE_LIMIT="${PHONE_RATE_LIMIT:-1200}"
 [[ "$PHONE_RATE_LIMIT" =~ ^[0-9]{1,5}$ ]] && (( 10#$PHONE_RATE_LIMIT >= 1 && 10#$PHONE_RATE_LIMIT <= 12000 )) || { echo 'Invalid RELAY_PHONE_RATE_LIMIT (expected 1-12000)'; exit 1; }
+# Opt-in encryption enforcement for registered phone webhooks.
+REQUIRE_PHONE_ENCRYPTION="$(sed -n 's/^RELAY_REQUIRE_PHONE_ENCRYPTION=//p' .env.vps)"
+REQUIRE_PHONE_ENCRYPTION="${REQUIRE_PHONE_ENCRYPTION:-0}"
+[[ "$REQUIRE_PHONE_ENCRYPTION" =~ ^[01]$ ]] || { echo 'Invalid RELAY_REQUIRE_PHONE_ENCRYPTION (expected 0 or 1)'; exit 1; }
 # Build and test as the invoking account, not as the service user.
 (cd server; if [[ -f package-lock.json ]]; then npm ci --include=dev; else npm install --include=dev --no-package-lock; fi; npm test; npm prune --omit=dev --no-package-lock)
 # Install runtime separately from the checkout. systemd runs with a dynamic unprivileged user.
@@ -39,7 +43,7 @@ PHONE_RATE_LIMIT="${PHONE_RATE_LIMIT:-1200}"
 node --input-type=module -e 'import {readFileSync} from "node:fs"; const line=readFileSync(".env","utf8").split(/\r?\n/).find(l=>l.startsWith("INSTALLATIONS=")); if(!line)throw Error("Missing INSTALLATIONS"); let v=line.slice(14); if(v.startsWith("\x27")&&v.endsWith("\x27"))v=v.slice(1,-1); const o=JSON.parse(v); for(const [k,t] of Object.entries(o))if(!/^[A-Za-z0-9_-]{1,80}$/.test(k)||typeof t!=="string"||!/^[A-Za-z0-9_-]{32,}$/.test(t))throw Error("Invalid installation credential"); console.log("INSTALLATIONS=\x27"+JSON.stringify(o)+"\x27");' > .relay-runtime.tmp
 trap 'rm -f .relay-runtime.tmp' EXIT
 node deploy/webhook-env.mjs >> .relay-runtime.tmp
-printf 'PORT=%s\nHOST=127.0.0.1\nRELAY_PHONE_RATE_LIMIT=%s\n' "$PORT" "$PHONE_RATE_LIMIT" >> .relay-runtime.tmp
+printf 'PORT=%s\nHOST=127.0.0.1\nRELAY_PHONE_RATE_LIMIT=%s\nRELAY_REQUIRE_PHONE_ENCRYPTION=%s\n' "$PORT" "$PHONE_RATE_LIMIT" "$REQUIRE_PHONE_ENCRYPTION" >> .relay-runtime.tmp
 "${SUDO[@]}" install -m 600 .relay-runtime.tmp /etc/family-relay/runtime.env
 NODE="$(command -v node)"
 # Require system-wide executable: dynamic service user cannot access private nvm directories.

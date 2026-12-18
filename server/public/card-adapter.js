@@ -12,17 +12,17 @@
    out[id]={entity_id:id,state:located?'not_home':'unknown',last_changed:iso(m.timestamp),last_updated:iso(m.timestamp),attributes:{
     friendly_name:m.name||m.id,member_id:m.id,source_type:'gps',latitude:m.lat,longitude:m.lon,gps_accuracy:m.accuracy,
     battery_level:m.battery,charging:m.charging,speed_mph:m.speed_kmh===null?null:m.speed_kmh*.621371,speed:m.speed_kmh===null?null:m.speed_kmh/3.6,
-    heading:m.heading,status:m.status,motion:m.motion,mode:m.mode,connected:m.connected,platform:m.platform,last_seen:iso(m.timestamp),last_checked:m.checked?iso(m.checked):null,
+    heading:m.heading,status:m.status,motion:m.motion,since:m.since??null,quiet:m.quiet??null,mode:m.mode,connected:m.connected,platform:m.platform,last_seen:iso(m.timestamp),last_checked:m.checked?iso(m.checked):null,
     icon:m.kid?'mdi:human-child':'mdi:account'}};
   }
   return out;
  }
- function memberList(data){return data.members.map(m=>({id:m.id,name:m.name,tid:m.tid,kid:m.kid,connected:m.connected,mode:m.mode,platform:m.platform,source:m.source,source_kind:m.source_kind,status:m.status,motion:m.motion,last:{lat:m.lat,lon:m.lon,tst:m.timestamp,vel:m.speed_kmh,batt:m.battery,acc:m.accuracy}}))}
+ function memberList(data){return data.members.map(m=>({id:m.id,name:m.name,tid:m.tid,kid:m.kid,connected:m.connected,mode:m.mode,platform:m.platform,source:m.source,source_kind:m.source_kind,status:m.status,motion:m.motion,since:m.since??null,quiet:m.quiet??null,checked:m.checked??null,last:{lat:m.lat,lon:m.lon,tst:m.timestamp,vel:m.speed_kmh,batt:m.battery,acc:m.accuracy}}))}
  async function callWS(msg){
   if(!snapshot)throw Error('Sign in required');
   if(msg.type==='frontend/get_user_data')return {value:{}};
   if(msg.type==='frontend/set_user_data')return {};
-  if(msg.type==='family_locator/members')return {members:memberList(snapshot),now:Math.floor(Date.now()/1000),admin:false,me:{see:'all',history:snapshot.history?'all':'none',live:false},hidden:[],things:[],places:{},settings:{speeding_mph:snapshot.speeding_mph||70},my_phones:[],own_geocoder:false};
+  if(msg.type==='family_locator/members')return {members:memberList(snapshot),now:Math.floor(Date.now()/1000),admin:false,me:{see:'all',history:snapshot.history?'all':'none',live:false},hidden:[],things:[],places:{},settings:{speeding_mph:snapshot.speeding_mph||70},my_phones:[],own_geocoder:false,own_roads:false,private_mode:snapshot.private_mode!==false};
   if(!snapshot.history||!snapshot.members.some(m=>m.id===msg.member))throw Error('This member is not shared for history');
   const kind=msg.type==='family_locator/track'?'track':msg.type==='family_locator/driving_report'?'driving':null;
   if(!kind)throw Error('This action is available in Home Assistant');
