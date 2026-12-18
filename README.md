@@ -1,6 +1,6 @@
 # ClanRadar Relay Webapp
 
-**Version 0.10.8 · Native Linux deployment · Node.js / TypeScript**
+**Version 0.10.9 · Native Linux deployment · Node.js / TypeScript**
 
 A standalone reverse tunnel relay for ClanRadar and Home Assistant. Caddy provides the planned public HTTPS/WSS entry point at `https://trailvyu.com/relay`. Home Assistant connects outbound, so no inbound ports are needed on the home router.
 
@@ -255,3 +255,9 @@ Native location webhook rate limit defaults to 1,200 requests per minute per reg
 The shared card is pinned to ClanRadar card 2.21.9 and verified by blob hash. Hosted viewers get speed-coloured recorded trips, stop duration and phone status, and the HA privacy-mode setting. Missing privacy metadata defaults to private mode. The browser remains read-only, with no private server URLs, precise road/address lookups, custom-home or Travel Mode controls; baseline map tiles still use the existing map providers. Existing per-member and history opt-ins are unchanged.
 
 Optional ingress protection: once all hosted phones have been re-enrolled with encrypted OwnTracks setup links, set `RELAY_REQUIRE_PHONE_ENCRYPTION=1` in `.env.vps` and run `frdeploy`. The relay rejects plaintext, malformed or mixed encrypted/plaintext reports on registered 48-character phone webhook routes before forwarding; invitation pages and other legacy routes are unchanged. This validates envelope shape only; HA still authenticates and decrypts the data. Defaults to 0 for migration compatibility. Set it back to 0 and redeploy if a legacy phone needs to be migrated. No Caddy changes are required. Browser snapshots remain readable by the hosted service, not end-to-end encrypted.
+
+
+### 0.10.9 – Self-service Home Assistant connection reset
+Sign in at `https://clanradar.net/account` and choose **Manage connection** on a paired household. If reinstalling ClanRadar left the private HA setup identity intact, first try recovering in HA with the pairing code left blank. Otherwise enter the household password, confirm **Reset connection and generate code**, and paste the resulting one-use 10-minute code into HA's existing-household pairing flow. Generate another code if it expires; previous unused codes are invalidated.
+
+Reset immediately disconnects the old installation, removes its tunnel token, HA identity association and registered webhook mappings, and keeps the household account, password, sessions and local HA history intact. Tracking is unavailable through the relay until the replacement HA connects and synchronizes its webhooks. Re-enroll phones if their webhook IDs or encryption keys changed. If the original HA entry still has connection credentials, use a fresh configuration entry or recover rather than simply entering a new code into an already-linked entry. Reset is not a remedy for a compromised HA identity secret: use a fresh HA setup identity in that case. The reset is password-protected, scoped to the signed-in household, rate-limited and audited without recording passwords or pairing codes. No Home Assistant or Caddy change is required for this flow with Clan Radar 0.8.18's existing-household pairing support.
