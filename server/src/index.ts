@@ -303,8 +303,39 @@ const server=http.createServer(async(req,res)=>{
   }
   const auth=householdSession(req);if(!auth)return send(res,401,{error:'Sign in required'});
   if(action==='logout'){sessions.delete(auth.key);res.setHeader('Set-Cookie','__Secure-fl_session=; Path='+accountPath(req)+'; Secure; HttpOnly; SameSite=Strict; Max-Age=0');return send(res,200,{ok:true})}
+  if(action==='reset-pairing'){
+   // Require fresh account authentication for a connection-destructive action.
+   if(!permit('reset-pairing:'+auth.household.id,5))return send(res,429,{error:'Try again later'});
+   const x=await accountJSON(req);
+   if(x.confirm!==true||typeof x.password!=='string'||x.password.length<12||x.password.length>128)return send(res,400,{error:'Password and confirmation required'});
+   const proof=await hashPassword(x.password,auth.household.salt);
+   const current=householdSession(req);
+   if(!current||current.household.id!==auth.household.id)return send(res,401,{error:'Sign in required'});
+   if(!equal(proof,current.household.password))return send(res,403,{error:'Incorrect household password'});
+   // A concurrent reset or pair must not revoke a newly created installation.
+   if(current.household.installation!==auth.household.installation)return send(res,409,{error:'Connection changed; refresh and try again'});
+   const h=current.household,installation=h.installation;
+   if(!installation)return send(res,409,{error:'No existing connection; generate a pairing code instead'});
+   if(!Object.hasOwn(managed.tokens,installation))return send(res,409,{error:'Unmanaged installation; contact administrator'});
+   const tokens={...managed.tokens};delete tokens[installation];
+   const removed=[...routes].filter(([,id])=>id===installation).map(([hook])=>hook);
+   const nextRoutes=Object.fromEntries(Object.entries(managed.routes).filter(([,id])=>id!==installation));
+   const identities=Object.fromEntries(Object.entries(managed.identities||{}).filter(([,v])=>v.installation!==installation));
+   const pairings=Object.fromEntries(Object.entries(managed.pairings||{}).filter(([,v])=>v.expires>Date.now()&&v.household!==h.id));
+   const code=randomBytes(12).toString('hex');pairings[digest(code)]={household:h.id,expires:Date.now()+600000};
+   const phones=new Map(phoneActivity);for(const hook of removed)phones.delete(digest(hook));
+   const updated={...h,installation:null};
+   // Persist the entire reset before changing in-memory credentials or disconnecting.
+   persist({...managed,households:{...managed.households,[h.id]:updated},tokens,routes:nextRoutes,identities,pairings,phones:Object.fromEntries(phones)});
+   credentials.delete(installation);stats.delete(installation);
+   for(const hook of removed){routes.delete(hook);hookStats.delete(hook);phoneActivity.delete(digest(hook));windows.delete('hook:'+hook)}
+   phonesDirty=false;
+   const peer=peers.get(installation);if(peer){peers.delete(installation);peer.ws.terminate()}
+   log({event:'household_connection_reset',level:'warn',installation});
+   return send(res,201,{...accountPublic(updated),pairing_code:code,expires_in:600});
+  }
   if(action==='pair'){
-   if(auth.household.installation)return send(res,409,{error:'Home Assistant is already paired; contact the administrator to reset'});
+   if(auth.household.installation)return send(res,409,{error:'Home Assistant is already paired; use Reset connection'});
    const pairings=Object.fromEntries(Object.entries(managed.pairings||{}).filter(([,v])=>v.expires>Date.now()&&v.household!==auth.household.id));
    const code=randomBytes(12).toString('hex');pairings[digest(code)]={household:auth.household.id,expires:Date.now()+600000};persist({...managed,pairings});
    return send(res,201,{pairing_code:code,expires_in:600});
@@ -465,6 +496,7 @@ server.on('upgrade',(req,socket,head)=>{
  if(!token||!equal(Object.hasOwn(managed.tokens,id)?digest(suppliedToken):suppliedToken,token)||!authorization.startsWith('Bearer ')){rejected++;log({event:'authentication_rejected',level:'warn',installation:credentials.has(id)?id:undefined,detail:'Invalid tunnel credentials'});socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');return}
  if(peers.has(id)){socket.end('HTTP/1.1 409 Conflict\r\nConnection: close\r\n\r\n');return}
  wss.handleUpgrade(req,socket,head,ws=>{
+ if(credentials.get(id)!==token||peers.has(id)){ws.terminate();return}
  const peer:Peer={ws,pending:new Map(),since:Date.now(),alive:true};peers.set(id,peer);recordConnection(id,true);log({event:'tunnel_connected',level:'info',installation:id});
  ws.on('pong',()=>{peer.alive=true;recordConnection(id)});
  ws.on('error',()=>{log({event:'tunnel_error',level:'error',installation:id});ws.terminate()});
