@@ -1,0 +1,42 @@
+name: Standalone pilot tests
+on:
+  pull_request:
+    paths:
+      - 'standalone/**'
+      - '.github/workflows/standalone-pilot.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      timescale:
+        image: timescale/timescaledb:latest-pg16
+        env:
+          POSTGRES_USER: pilot
+          POSTGRES_PASSWORD: disposable_test_password
+          POSTGRES_DB: clanradar_pilot
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U pilot -d clanradar_pilot"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 15
+    defaults:
+      run:
+        working-directory: standalone
+    env:
+      DATABASE_URL: postgresql://pilot:disposable_test_password@127.0.0.1:5432/clanradar_pilot
+      TEST_DATABASE_URL: postgresql://pilot:disposable_test_password@127.0.0.1:5432/clanradar_pilot
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: standalone/package-lock.json
+      - run: npm ci
+      - run: npm run migrate
+      - run: npm test
